@@ -10,6 +10,11 @@ from music21 import converter
 from components.editor import score_editor
 from algorithms.fixed_fingering import build_fixed_fingers_by_event
 
+from services.fingering_service import (
+    run_fingering,
+    run_refingering,
+)
+
 from pathlib import Path
 
 import streamlit as st
@@ -284,106 +289,6 @@ st.set_page_config(
 # ==========================================
 # 固定条件付き運指再提案の共通処理
 # ==========================================
-
-def run_refingering(
-    uploaded_file,
-    fixed_notes,
-    L,
-    long_note_threshold,
-    selected_positions
-):
-    """
-    指定した固定条件で運指を再計算し、
-    MusicXMLとPDFを返す。
-    """
-
-    with tempfile.TemporaryDirectory() as temp_dir:
-
-        input_suffix = Path(uploaded_file.name).suffix
-
-        original_path = (
-            Path(temp_dir) / f"original{input_suffix}"
-        )
-
-        original_path.write_bytes(
-            uploaded_file.getvalue()
-        )
-
-        # 元の楽譜を読み込む
-        original_score, _, _, original_bpm = load_musicxml(
-            original_path
-        )
-
-        original_timeline = build_timeline_events(
-            original_score
-        )
-
-        # 固定条件をDP用に変換
-        fixed = build_fixed_fingers_by_event(
-            original_timeline,
-            fixed_notes
-        )
-
-        
-
-        # 時間軸イベントを生成
-        events, note_lengths = timeline_to_events(
-            original_timeline,
-            original_bpm
-        )
-
-        # 固定条件付きDP
-        best_path = estimate_fingering_segmented(
-            original_score,
-            events,
-            note_lengths,
-            original_timeline,
-            original_bpm,
-            L,
-            long_note_threshold=long_note_threshold,
-            selected_positions=selected_positions,
-            fixed_fingers_by_event=fixed,
-        )
-
-        # 推定結果を元の音符に対応付ける
-        source_state_map = build_source_state_map(
-            original_timeline,
-            best_path
-        )
-
-        # 楽譜に指番号を書き込む
-        annotate_score_with_source_states(
-            original_score,
-            original_timeline,
-            source_state_map
-        )
-
-        # MusicXMLを出力
-        output_path = (
-            Path(temp_dir) / "refingering_result.musicxml"
-        )
-
-        original_score.write(
-            "musicxml",
-            fp=str(output_path)
-        )
-
-        updated_musicxml = output_path.read_bytes()
-
-        # PDFを出力
-        pdf_path = (
-            Path(temp_dir) / "refingering_result.pdf"
-        )
-
-        original_score.write(
-            "musicxml.pdf",
-            fp=str(pdf_path)
-        )
-
-        updated_pdf = pdf_path.read_bytes()
-
-    return updated_musicxml, updated_pdf
-
 
 # ==========================================
 # primaryボタンだけ赤色にする
