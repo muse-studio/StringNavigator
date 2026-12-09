@@ -51,7 +51,7 @@ from generators.state_generator import Strings, Fingers
 
 
 
-from double_stop_prepare import (
+from algorithms.cost_music_state import (
     music_state_pressing_cost,
     music_state_transition_cost,
 )
