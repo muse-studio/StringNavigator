@@ -75,6 +75,60 @@ PARAMS = {
     "k3": 3.0,        # 式(11) FI押弦
 }
 
+# ==========================================
+# 鈴木教本の巻数に基づく技術プロフィール
+# ==========================================
+
+def get_suzuki_skill_profile(volume):
+    """鈴木教本の巻数から暫定的な技術プロフィールを返す。"""
+
+    if not 1 <= volume <= 8:
+        raise ValueError("教本の巻数は1〜8で指定してください。")
+
+    if volume <= 3:
+        skill_level = "basic"
+        L = math.inf
+
+    elif volume <= 5:
+        skill_level = "intermediate"
+        L = 0.5
+
+    else:
+        skill_level = "advanced"
+        L = 0.1
+
+    return {
+        "volume": volume,
+        "skill_level": skill_level,
+        "L": L,
+    }
+
+def update_cost_parameters(new_params):
+    """評価パラメータを更新し、関連キャッシュを削除する。"""
+
+    unknown_keys = set(new_params) - set(PARAMS)
+    if unknown_keys:
+        raise ValueError(
+            f"不明なパラメータ: {sorted(unknown_keys)}"
+        )
+
+    for key, value in new_params.items():
+        if not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise ValueError(
+                f"{key} は0より大きい有限の数値にしてください。"
+            )
+
+    if all(PARAMS[key] == value for key, value in new_params.items()):
+        return
+
+    PARAMS.update(new_params)
+
+    C_SP_transition.cache_clear()
+    C_HP_transition.cache_clear()
+    C_FI_transition.cache_clear()
+    transition_cost.cache_clear()
+    pressing_cost.cache_clear()
+
 def select_musicxml_file_dialog():
     root = tk.Tk()
     root.withdraw()
@@ -206,6 +260,10 @@ def input_parameters():
 
 
     # k や σ^2 を変えた後に、古いコスト計算結果が残らないようにする
+    C_SP_transition.cache_clear()
+    C_HP_transition.cache_clear()
+    C_FI_transition.cache_clear()
+
     transition_cost.cache_clear()
     pressing_cost.cache_clear()
 
@@ -818,7 +876,14 @@ def estimate_fingering(
 
         if len(music_states) == 0:
 
-            raise ValueError(f"{i}番目の音で有効な MusicState がありません: event={events[i]}")
+            raise ValueError(
+                f"\n失敗したイベント番号（区間内・0始まり）: {i}"
+                f"\n音高（MIDI）: {events[i]}"
+                f"\n固定指番号: "
+                f"{fixed_fingers_by_event[i] if fixed_fingers_by_event is not None else None}"
+                f"\n選択ポジション: {selected_positions}"
+                f"\n許可されたHP: {sorted(allowed_hp) if allowed_hp is not None else None}"
+            )
 
 
 

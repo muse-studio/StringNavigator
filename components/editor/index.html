@@ -16,6 +16,30 @@
 <body>
     <h2>StringNavigator 楽譜表示テスト</h2>
     <button id="export-edits">修正情報を保存（JSON）</button>
+    <div id="edit-mode-container">
+        <label>
+            <input
+                type="radio"
+                name="edit-mode"
+                value="finger"
+                checked
+            >
+            通常編集
+        </label>
+
+        <label>
+            <input
+                type="radio"
+                name="edit-mode"
+                value="phrase"
+            >
+            フレーズ選択
+        </label>
+
+        <button type="button" id="clear-phrase-selection">
+            選択解除
+        </button>
+    </div>
     <div id="score"></div>
         <div id="note-info">
         <h3>選択した音符の情報</h3>

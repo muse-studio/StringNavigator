@@ -21,6 +21,7 @@ from fingering_1to4voices_cached_fixed import (
     estimate_fingering_segmented,
     build_source_state_map,
     annotate_score_with_source_states,
+    get_suzuki_skill_profile,
 )
 
 # ==========================================
@@ -747,39 +748,80 @@ with left_column:
 
     with st.expander("3. 演奏者の設定", expanded=False):
 
-        # 演奏レベル
-        st.markdown("**演奏レベル**")
+        # ==========================================
+        # 教本に基づく演奏技術の設定
+        # ==========================================
 
-        level = st.radio(
-            "提案する運指の種類を選んでください",
-            options=["初心者", "中級者"],
-            index=0,
-            horizontal=True
+        st.markdown("**練習している教本**")
+
+        textbook = st.selectbox(
+            "教本を選択してください",
+            options=["鈴木鎮一ヴァイオリン指導曲集"],
+            key="textbook"
         )
 
-        if level == "初心者":
-            mode_name = "Beginner"
-            L = math.inf
+        textbook_volume = st.selectbox(
+            "現在練習している巻数",
+            options=list(range(1, 9)),
+            format_func=lambda x: f"第{x}巻",
+            key="textbook_volume"
+        )
 
-            st.info(
-                "弾きやすさを優先した運指を提案します。"
-            )
-
-        else:
-            mode_name = "Intermediate"
-            L = 0.1
-
-            st.info(
-                "表現の幅を考慮した運指を提案します。"
-            )
+        st.caption(
+            f"選択した教本：{textbook} 第{textbook_volume}巻"
+        )
 
         st.divider()
 
-        # 使用できるポジション
-        st.markdown("**使用できるポジション**")
+        # ==========================================
+        # 教本の巻数に基づく技術プロフィール
+        # ==========================================
 
-        # 使用できるポジション
+        skill_profile = get_suzuki_skill_profile(textbook_volume)
+
+        # DP評価関数に使用するLを設定
+        L = skill_profile["L"]
+
+        st.markdown("**推定された演奏技術**")
+
+        st.caption(
+            f"技術レベル：{skill_profile['skill_level']}"
+        )
+
+        st.caption(
+            f"評価パラメータ L：{L}"
+        )
+
+        # ==========================================
+        # 教本の巻数に応じたポジション設定
+        # ==========================================
+
+        if textbook_volume <= 3:
+            recommended_positions = [1]
+        elif textbook_volume == 4:
+            recommended_positions = [1, 3]
+        else:
+            recommended_positions = [1, 3, 5]
+
+        # 教本の巻数が変わった場合に初期設定を更新
+        if (
+            st.session_state.get("previous_textbook_volume")
+            != textbook_volume
+        ):
+            for position in range(1, 8):
+                st.session_state[f"position_{position}"] = (
+                    position in recommended_positions
+                )
+
+            st.session_state["position_8_plus"] = False
+            st.session_state["previous_textbook_volume"] = textbook_volume
+
         st.markdown("**使用できるポジション（複数選択可）**")
+
+        st.caption(
+            "教本の巻数に応じて初期設定されます。"
+            "必要に応じて手動で変更できます。"
+        )
 
         selected_positions = []
 
@@ -805,12 +847,6 @@ with left_column:
             key="position_8_plus"
         ):
             selected_positions.append(8)
-
-        st.caption(
-            "※ 現在は選択UIのみです。"
-            "ポジション正弦波っ今後、運指推定に反映します。"
-        )
-
 
     # ------------------------------------------
     # 4. 詳細設定
@@ -1054,7 +1090,7 @@ with left_column:
 
                     st.session_state[
                         "result_level"
-                    ] = level
+                    ] = skill_profile["skill_level"]
 
 
                     # 推定後のプレビューへ切り替える
