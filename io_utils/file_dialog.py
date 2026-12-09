@@ -1,10 +1,5 @@
-"""
-PCでのMusicXMLファイル選択処理
 
-・ローカルファイルの取得
-・前回選択したフォルダの管理
-・Windowsのファイル選択画面
-"""
+"""ローカルファイルの選択と前回使用したフォルダの管理。"""
 
 from pathlib import Path
 
@@ -16,7 +11,7 @@ LAST_DIRECTORY_FILE = (
 
 
 class LocalSelectedFile:
-    """PCで選択したローカルファイルをUploadedFile風に扱う。"""
+    """ローカルファイルをUploadedFileと同様に扱う。"""
 
     def __init__(self, file_path):
         self.path = Path(file_path)
@@ -26,38 +21,38 @@ class LocalSelectedFile:
     def getvalue(self):
         return self._data
 
+
 def get_last_pc_directory():
-    """前回PCで選択したフォルダを取得する。"""
-
+    """前回選択したフォルダを取得する。"""
     try:
-        if LAST_DIRECTORY_FILE.exists():
-            directory = Path(
-                LAST_DIRECTORY_FILE.read_text(
-                    encoding="utf-8"
-                ).strip()
-            )
+        directory = Path(
+            LAST_DIRECTORY_FILE.read_text(
+                encoding="utf-8"
+            ).strip()
+        )
 
-            if directory.is_dir():
-                return directory
+        if directory.is_dir():
+            return directory
+
     except Exception:
         pass
 
     return None
 
-def save_last_pc_directory(file_path):
-    """PCで最後に選択したフォルダを保存する。"""
 
+def save_last_pc_directory(file_path):
+    """選択したファイルのフォルダを保存する。"""
     try:
         LAST_DIRECTORY_FILE.write_text(
             str(Path(file_path).parent),
-            encoding="utf-8"
+            encoding="utf-8",
         )
     except Exception:
         pass
 
-def open_pc_musicxml_dialog():
-    """Windows PC上で通常のファイル選択画面を開く。"""
 
+def open_pc_musicxml_dialog():
+    """PCのファイル選択画面を開く。"""
     import tkinter as tk
     from tkinter import filedialog
 
@@ -69,35 +64,28 @@ def open_pc_musicxml_dialog():
     except Exception:
         pass
 
-    dialog_options = {
+    options = {
         "title": "MusicXMLファイルを選択",
         "filetypes": [
-            (
-                "MusicXMLファイル",
-                "*.musicxml *.xml *.mxl"
-            ),
+            ("MusicXMLファイル", "*.musicxml *.xml *.mxl"),
             ("すべてのファイル", "*.*"),
         ],
     }
 
-    last_directory = get_last_pc_directory()
+    last_dir = get_last_pc_directory()
 
-    if last_directory is not None:
-        dialog_options["initialdir"] = str(
-            last_directory
-        )
+    if last_dir is not None:
+        options["initialdir"] = str(last_dir)
 
     try:
-        selected_path = filedialog.askopenfilename(
-            **dialog_options
-        )
+        selected = filedialog.askopenfilename(**options)
     finally:
         root.destroy()
 
-    if not selected_path:
+    if not selected:
         return None
 
-    selected_path = Path(selected_path)
-    save_last_pc_directory(selected_path)
+    path = Path(selected)
+    save_last_pc_directory(path)
 
-    return selected_path
+    return path

@@ -1,84 +1,48 @@
 
-"""
-MusicXMLファイルの読み込み処理
-
-・MusicXMLファイルの解析
-・テンポの取得
-・単音・重音の音高の取得
-・音符長の秒単位への変換
-"""
+"""MusicXMLの読み込みと音高・音符長・テンポの取得。"""
 
 from music21 import converter, tempo, note, chord
 
 
 def load_musicxml(path):
-    """
-    MusicXMLファイルを読み込み、楽譜情報を取得する。
-
-    Returns:
-        score: music21の楽譜オブジェクト
-        events: 各音符・重音のMIDI音高のリスト
-        note_lengths: 各音符・重音の長さ（秒）
-        bpm: 楽譜のテンポ
-    """
-
+    """楽譜、音高列、音符長（秒）、BPMを取得する。"""
     score = converter.parse(str(path))
-
-    # ==========================================
-    # テンポの取得
-    # ==========================================
 
     tempos = score.flatten().getElementsByClass(
         tempo.MetronomeMark
     )
 
-    if len(tempos) > 0 and tempos[0].number is not None:
-        bpm = tempos[0].number
-    else:
-        bpm = 120
+    bpm = (
+        tempos[0].number
+        if tempos and tempos[0].number is not None
+        else 120
+    )
 
-    seconds_per_quarter = 60 / bpm
+    sec_per_beat = 60 / bpm
 
     events = []
-    note_lengths = []
-
-    # ==========================================
-    # 音高・音符長の取得
-    # ==========================================
+    lengths = []
 
     for element in score.flatten().notes:
-
-        # 単音
         if isinstance(element, note.Note):
-            events.append(
-                [element.pitch.midi]
-            )
+            pitches = [element.pitch.midi]
 
-            note_lengths.append(
-                float(element.quarterLength)
-                * seconds_per_quarter
-            )
-
-        # 2～4重音
         elif isinstance(element, chord.Chord):
-            pitches = sorted(
-                p.midi
-                for p in element.pitches
-            )
+            pitches = sorted(p.midi for p in element.pitches)
 
-            if len(pitches) < 2 or len(pitches) > 4:
+            if not 2 <= len(pitches) <= 4:
                 raise ValueError(
                     "1音から4音までに対応しています。"
                     f"{len(pitches)}音の重音があります。"
                 )
+        else:
+            continue
 
-            events.append(pitches)
-
-            note_lengths.append(
-                float(element.quarterLength)
-                * seconds_per_quarter
-            )
+        events.append(pitches)
+        lengths.append(
+            float(element.quarterLength) * sec_per_beat
+        )
 
     print("BPM:", bpm)
 
-    return score, events, note_lengths, bpm
+    return score, events, lengths, bpm
