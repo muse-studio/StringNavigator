@@ -5,6 +5,12 @@ from pathlib import Path
 from functools import lru_cache
 from algorithms.fixed_fingering import filter_music_states_by_fixed_fingers
 
+from profiles.skill_profile import (
+    POSITION_HP_MAP,
+    get_allowed_hp,
+    get_suzuki_skill_profile,
+)
+
 from music21 import (
     articulations,
     chord,
@@ -34,32 +40,6 @@ from double_stop_prepare import (
 )
 
 
-# ポジション番号とHPの対応（暫定）
-# 8は「第8ポジション以上」を表す
-POSITION_HP_MAP = {
-    1: {0, 1},
-    2: {2, 3},
-    3: {4, 5},
-    4: {6},
-    5: {7, 8},
-    6: {9, 10},
-    7: {11},
-    8: set(range(12, 24)),
-}
-
-def get_allowed_hp(selected_positions):
-    """選択したポジションに対応するHPを取得する。"""
-
-    if selected_positions is None:
-        return None
-
-    allowed_hp = set()
-
-    for position in selected_positions:
-        allowed_hp.update(POSITION_HP_MAP[position])
-
-    return allowed_hp
-
 
 # k と σ^2 の設定値
 # ※ ここでは sigma ではなく、論文の式に入れる「分散 σ^2」を入力します。
@@ -74,34 +54,6 @@ PARAMS = {
     "sigma2_5": 5.0,  # 式(10) HP押弦
     "k3": 3.0,        # 式(11) FI押弦
 }
-
-# ==========================================
-# 鈴木教本の巻数に基づく技術プロフィール
-# ==========================================
-
-def get_suzuki_skill_profile(volume):
-    """鈴木教本の巻数から暫定的な技術プロフィールを返す。"""
-
-    if not 1 <= volume <= 8:
-        raise ValueError("教本の巻数は1〜8で指定してください。")
-
-    if volume <= 3:
-        skill_level = "basic"
-        L = math.inf
-
-    elif volume <= 5:
-        skill_level = "intermediate"
-        L = 0.5
-
-    else:
-        skill_level = "advanced"
-        L = 0.1
-
-    return {
-        "volume": volume,
-        "skill_level": skill_level,
-        "L": L,
-    }
 
 def update_cost_parameters(new_params):
     """評価パラメータを更新し、関連キャッシュを削除する。"""
