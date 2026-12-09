@@ -2,19 +2,16 @@
 """ユーザーが指定した指番号を運指推定の固定条件に変換する。"""
 
 
-def filter_music_states_by_fixed_fingers(
-    music_states, pitches, fixed_fingers
-):
+def filter_music_states_by_fixed_fingers(candidates, fixed_fingers):
     """固定指番号に一致する運指候補だけを返す。"""
     return [
-        state
-        for state in music_states
+        candidate
+        for candidate in candidates
         if all(
-            state.states[i].fn == finger
+            candidate.states[i].fn == finger
             for i, finger in fixed_fingers.items()
         )
     ]
-
 
 def build_fixed_fingers_by_event(timeline_events, edits):
     """編集した指番号をイベントごとの固定条件に変換する。
