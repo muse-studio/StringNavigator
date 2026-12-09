@@ -5,6 +5,7 @@ from pathlib import Path
 from functools import lru_cache
 from algorithms.fixed_fingering import filter_music_states_by_fixed_fingers
 from algorithms.cost_parameters import PARAMS
+from io_utils.musicxml_io import load_musicxml
 
 from algorithms.sustained_notes import (
     is_same_held_state,
@@ -812,133 +813,9 @@ def estimate_fingering_segmented(
 
     return best_path
 
-
-
-
-
-
-
-
-
 # MusicXML読み込み関数
 
 # MusicXML読み込み関数
-
-def load_musicxml(path):
-
-    score = converter.parse(str(path))
-
-
-
-    tempos = score.flatten().getElementsByClass(
-
-        tempo.MetronomeMark
-
-    )
-
-
-
-    if len(tempos) > 0 and tempos[0].number is not None:
-
-        bpm = tempos[0].number
-
-    else:
-
-        bpm = 120
-
-
-
-    seconds_per_quarter = 60 / bpm
-
-
-
-    events = []
-
-    note_lengths = []
-
-
-
-    for element in score.flatten().notes:
-
-        # =========================
-
-        # 単音
-
-        # =========================
-
-        if isinstance(element, note.Note):
-
-            events.append(
-
-                [element.pitch.midi]
-
-            )
-
-
-
-            note_lengths.append(
-
-                float(element.quarterLength)
-
-                * seconds_per_quarter
-
-            )
-
-
-
-        # =========================
-
-        # 2～4重音
-
-        # =========================
-
-        elif isinstance(element, chord.Chord):
-
-            pitches = sorted(
-
-                p.midi
-
-                for p in element.pitches
-
-            )
-
-
-
-            if len(pitches) < 2 or len(pitches) > 4:
-
-                raise ValueError(
-
-                    "1音から4音までに対応しています。"
-
-                    f"{len(pitches)}音の重音があります。"
-
-                )
-
-
-
-            events.append(pitches)
-
-
-
-            note_lengths.append(
-
-                float(element.quarterLength)
-
-                * seconds_per_quarter
-
-            )
-
-
-
-    print("BPM:", bpm)
-
-
-
-    return score, events, note_lengths, bpm
-
-
-
-
 
 def build_timeline_events(score):
 
