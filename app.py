@@ -1,12 +1,7 @@
-import re
 import hashlib
 import base64
-import math
 import tempfile
 import time
-from io import BytesIO
-from PIL import Image
-from music21 import converter
 from components.editor import score_editor
 from algorithms.fixed_fingering import build_fixed_fingers_by_event
 
@@ -19,262 +14,28 @@ from pathlib import Path
 
 import streamlit as st
 
-from fingering_1to4voices_cached_fixed import (
-    load_musicxml,
-    build_timeline_events,
-    timeline_to_events,
-    estimate_fingering_segmented,
-    build_source_state_map,
-    annotate_score_with_source_states,
-    get_suzuki_skill_profile,
+from io_utils.musicxml_io import load_musicxml
+from score.timeline import build_timeline_events
+from profiles.skill_profile import get_suzuki_skill_profile
+
+from io_utils.file_dialog import (
+    LocalSelectedFile,
+    open_pc_musicxml_dialog,
 )
 
-# ==========================================
-# PC側のネイティブファイル選択用
-# ==========================================
+from io_utils.score_preview import create_score_preview
 
-LAST_DIRECTORY_FILE = (
-    Path(__file__).resolve().parent
-    / ".stringnavigator_last_musicxml_dir.txt"
-)
 
 
-class LocalSelectedFile:
-    """PCで選択したローカルファイルをUploadedFile風に扱う。"""
 
-    def __init__(self, file_path):
-        self.path = Path(file_path)
-        self.name = self.path.name
-        self._data = self.path.read_bytes()
 
-    def getvalue(self):
-        return self._data
 
 
-def get_last_pc_directory():
-    """前回PCで選択したフォルダを取得する。"""
 
-    try:
-        if LAST_DIRECTORY_FILE.exists():
-            directory = Path(
-                LAST_DIRECTORY_FILE.read_text(
-                    encoding="utf-8"
-                ).strip()
-            )
 
-            if directory.is_dir():
-                return directory
-    except Exception:
-        pass
 
-    return None
 
 
-def save_last_pc_directory(file_path):
-    """PCで最後に選択したフォルダを保存する。"""
-
-    try:
-        LAST_DIRECTORY_FILE.write_text(
-            str(Path(file_path).parent),
-            encoding="utf-8"
-        )
-    except Exception:
-        pass
-
-
-def open_pc_musicxml_dialog():
-    """Windows PC上で通常のファイル選択画面を開く。"""
-
-    import tkinter as tk
-    from tkinter import filedialog
-
-    root = tk.Tk()
-    root.withdraw()
-
-    try:
-        root.attributes("-topmost", True)
-    except Exception:
-        pass
-
-    dialog_options = {
-        "title": "MusicXMLファイルを選択",
-        "filetypes": [
-            (
-                "MusicXMLファイル",
-                "*.musicxml *.xml *.mxl"
-            ),
-            ("すべてのファイル", "*.*"),
-        ],
-    }
-
-    last_directory = get_last_pc_directory()
-
-    if last_directory is not None:
-        dialog_options["initialdir"] = str(
-            last_directory
-        )
-
-    try:
-        selected_path = filedialog.askopenfilename(
-            **dialog_options
-        )
-    finally:
-        root.destroy()
-
-    if not selected_path:
-        return None
-
-    selected_path = Path(selected_path)
-    save_last_pc_directory(selected_path)
-
-    return selected_path
-
-
-@st.cache_data(
-    show_spinner=False
-)
-def create_score_preview(
-    file_data,
-    file_suffix
-):
-    """MusicXMLを楽譜画像へ変換する"""
-
-    with tempfile.TemporaryDirectory() as temp_dir:
-
-        temp_path = Path(temp_dir)
-
-        input_path = (
-            temp_path
-            / f"preview_input{file_suffix}"
-        )
-
-        input_path.write_bytes(file_data)
-
-        preview_score = converter.parse(
-            str(input_path)
-        )
-
-        requested_path = (
-            temp_path
-            / "score_preview.png"
-        )
-
-        written_path = preview_score.write(
-            "musicxml.png",
-            fp=str(requested_path)
-        )
-
-        all_image_paths = list(
-            temp_path.glob("*.png")
-        )
-
-
-        def get_page_number(image_path):
-
-            match = re.search(
-                r"-(\d+)\.png$",
-                image_path.name
-            )
-
-            if match:
-                return int(
-                    match.group(1)
-                )
-
-            return 0
-
-
-        numbered_image_paths = [
-            image_path
-            for image_path in all_image_paths
-            if re.search(
-                r"-(\d+)\.png$",
-                image_path.name
-            )
-        ]
-
-
-        if numbered_image_paths:
-
-            image_paths = sorted(
-                numbered_image_paths,
-                key=get_page_number
-            )
-
-        else:
-
-            image_paths = sorted(
-                all_image_paths
-            )
-
-        if not image_paths and written_path:
-            written_path = Path(
-                written_path
-            )
-
-            if written_path.exists():
-                image_paths = [
-                    written_path
-                ]
-
-        if not image_paths:
-            raise FileNotFoundError(
-                "楽譜画像を作成できませんでした。"
-            )
-
-        # ==========================================
-        # iPad用にプレビュー画像を軽量化
-        # ==========================================
-
-        preview_images = []
-
-
-        for image_path in image_paths:
-
-            with Image.open(image_path) as image:
-
-                image.thumbnail(
-                    (1200, 1700),
-                    Image.Resampling.LANCZOS
-                )
-
-                if image.mode != "RGB":
-
-                    background = Image.new(
-                        "RGB",
-                        image.size,
-                        "white"
-                    )
-
-                    if "A" in image.getbands():
-
-                        background.paste(
-                            image,
-                            mask=image.getchannel("A")
-                        )
-
-                    else:
-
-                        background.paste(image)
-
-                    image = background
-
-
-                image_buffer = BytesIO()
-
-                image.save(
-                    image_buffer,
-                    format="JPEG",
-                    quality=85,
-                    optimize=True
-                )
-
-                preview_images.append(
-                    image_buffer.getvalue()
-                )
-
-
-        return preview_images
 
 # ==========================================
 # ページの基本設定
@@ -286,9 +47,6 @@ st.set_page_config(
     layout="wide"
 )
 
-# ==========================================
-# 固定条件付き運指再提案の共通処理
-# ==========================================
 
 # ==========================================
 # primaryボタンだけ赤色にする
@@ -813,206 +571,64 @@ with left_column:
                 "結果の楽譜を作成しています..."
             ):
 
-                with tempfile.TemporaryDirectory() as temp_dir:
+                result = run_fingering(
+                    uploaded_file=uploaded_file,
+                    L=L,
+                    long_note_threshold=long_note_threshold,
+                    selected_positions=selected_positions,
+                )
 
-                    # ----------------------------------
-                    # アップロードファイルを一時保存
-                    # ----------------------------------
+                # 推定結果を保持する
+                st.session_state["result_musicxml"] = (
+                    result["musicxml"]
+                )
 
-                    file_suffix = Path(
-                        uploaded_file.name
-                    ).suffix
+                st.session_state["result_download_name"] = (
+                    f"{output_file_name.strip()}.musicxml"
+                )
 
-                    input_path = (
-                        Path(temp_dir)
-                        / f"input{file_suffix}"
-                    )
+                st.session_state["result_pdf"] = (
+                    result["pdf"]
+                )
 
-                    input_path.write_bytes(
-                        uploaded_file.getvalue()
-                    )
+                st.session_state["result_pdf_download_name"] = (
+                    f"{output_file_name.strip()}.pdf"
+                )
 
+                # イベント数・推定結果数
+                st.session_state["result_event_count"] = (
+                    result["event_count"]
+                )
 
-                    # ----------------------------------
-                    # MusicXMLの読み込み時間
-                    # ----------------------------------
+                st.session_state["result_path_count"] = (
+                    result["path_count"]
+                )
 
-                    load_start = time.perf_counter()
+                # 処理時間
+                st.session_state["result_load_seconds"] = (
+                    result["load_seconds"]
+                )
 
-                    score, _, _, bpm = load_musicxml(input_path)
+                st.session_state["result_estimate_seconds"] = (
+                    result["estimate_seconds"]
+                )
 
-                    timeline_events = build_timeline_events(score)
+                st.session_state["result_output_seconds"] = (
+                    result["output_seconds"]
+                )
 
-                    events, note_lengths = timeline_to_events(
-                        timeline_events,
-                        bpm
-                    )
+                st.session_state["result_total_seconds"] = (
+                    result["total_seconds"]
+                )
 
-                    load_seconds = (
-                        time.perf_counter()
-                        - load_start
-                    )
+                # 演奏者の技術レベル
+                st.session_state["result_level"] = (
+                    skill_profile["skill_level"]
+                )
 
-
-                    # ----------------------------------
-                    # 運指推定時間
-                    # ----------------------------------
-
-                    estimate_start = time.perf_counter()
-
-                    best_path = estimate_fingering_segmented(
-                        score,
-                        events,
-                        note_lengths,
-                        timeline_events,
-                        bpm,
-                        L,
-                        long_note_threshold=long_note_threshold,
-                        selected_positions=selected_positions
-                    )
-
-                    estimate_seconds = (
-                        time.perf_counter()
-                        - estimate_start
-                    )
-
-
-                    # ----------------------------------
-                    # 結果ファイルの作成時間
-                    # ----------------------------------
-
-                    output_start = time.perf_counter()
-
-                    # 時間軸上の推定結果を元の音符に対応させる
-                    source_state_map = build_source_state_map(
-                        timeline_events,
-                        best_path
-                    )
-
-                    # 楽譜に指番号を書き込む
-                    annotate_score_with_source_states(
-                        score,
-                        timeline_events,
-                        source_state_map
-                    )
-
-                    # 指番号を書き込んだ楽譜
-                    annotated_score = score
-
-                    output_path = (
-                        Path(temp_dir)
-                        / "fingering_result.musicxml"
-                    )
-
-                    annotated_score.write(
-                        "musicxml",
-                        fp=str(output_path)
-                    )
-
-                    # ----------------------------------
-                    # PDFファイルを作成
-                    # ----------------------------------
-
-                    pdf_output_path = (
-                        Path(temp_dir)
-                        / "fingering_result.pdf"
-                    )
-
-                    annotated_score.write(
-                        "musicxml.pdf",
-                        fp=str(pdf_output_path)
-                    )
-
-                    pdf_result_data = (
-                        pdf_output_path.read_bytes()
-                    )
-
-
-
-                    result_data = (
-                        output_path.read_bytes()
-                    )
-
-                    output_seconds = (
-                        time.perf_counter()
-                        - output_start
-                    )
-
-                    total_seconds = (
-                        load_seconds
-                        + estimate_seconds
-                        + output_seconds
-                    )
-
-
-                    # 推定結果を保持する
-                    st.session_state[
-                        "result_musicxml"
-                    ] = result_data
-
-                    st.session_state[
-                        "result_download_name"
-                    ] = (
-                        f"{output_file_name.strip()}"
-                        ".musicxml"
-                    )
-
-                    st.session_state[
-                        "result_pdf"
-                    ] = pdf_result_data
-
-                    st.session_state[
-                        "result_pdf_download_name"
-                    ] = (
-                        f"{output_file_name.strip()}"
-                        ".pdf"
-                    )
-
-
-                    st.session_state[
-                        "result_event_count"
-                    ] = len(events)
-
-                    st.session_state[
-                        "result_path_count"
-                    ] = len(best_path)
-
-                    st.session_state[
-                        "result_load_seconds"
-                    ] = load_seconds
-
-                    st.session_state[
-                        "result_estimate_seconds"
-                    ] = estimate_seconds
-
-                    st.session_state[
-                        "result_output_seconds"
-                    ] = output_seconds
-
-                    st.session_state[
-                        "result_total_seconds"
-                    ] = total_seconds
-
-                    st.session_state[
-                        "result_level"
-                    ] = skill_profile["skill_level"]
-
-
-                    # 推定後のプレビューへ切り替える
-                    st.session_state[
-                        "preview_mode"
-                    ] = "推定後"
-
-                    st.session_state[
-                        "preview_page"
-                    ] = 0
-
-
-           
-
-        # ------------------------------------------
-        # エラー表示
-        # ------------------------------------------
+                # 推定後のプレビューへ切り替える
+                st.session_state["preview_mode"] = "推定後"
+                st.session_state["preview_page"] = 0
 
         except Exception as error:
 
@@ -1020,9 +636,7 @@ with left_column:
                 "運指を推定できませんでした。"
             )
 
-            with st.expander(
-                "エラーの詳細"
-            ):
+            with st.expander("エラーの詳細"):
                 st.exception(error)
 
 
