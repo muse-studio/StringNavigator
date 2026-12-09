@@ -1,114 +1,79 @@
 
-"""
-運指提案・再提案サービス
-
-・楽譜の読み込みと解析
-・固定運指条件の設定
-・動的計画法による運指推定
-・楽譜への運指の書き込み
-・MusicXMLとPDFの生成
-・処理時間の計測
-"""
+"""運指提案・再提案の実行と推定結果の出力。"""
 
 import tempfile
 import time
 from pathlib import Path
 
-from io_utils.musicxml_io import load_musicxml
-from io_utils.musicxml_writer import (
-    annotate_score_with_source_states,
-)
+from algorithms.dp import estimate_fingering_segmented
+from algorithms.fixed_fingering import build_fixed_fingers_by_event
 
-from score.timeline import (
-    build_timeline_events,
-    timeline_to_events,
-)
-
+from score.timeline import build_timeline_events, timeline_to_events
 from score.note_mapping import build_source_state_map
 
-from algorithms.dp import estimate_fingering_segmented
-from algorithms.fixed_fingering import (
-    build_fixed_fingers_by_event,
-)
+from io_utils.musicxml_io import load_musicxml
+from io_utils.musicxml_writer import annotate_score_with_source_states
 
 
-# ==========================================
-# 初回提案・再提案の共通処理
-# ==========================================
+def export_score(score, directory):
+    """楽譜をMusicXML・PDFに変換し、バイト列を返す。"""
+    xml_path = directory / "fingering_result.musicxml"
+    pdf_path = directory / "fingering_result.pdf"
+
+    score.write("musicxml", fp=str(xml_path))
+    score.write("musicxml.pdf", fp=str(pdf_path))
+
+    pdf_data = pdf_path.read_bytes()
+    xml_data = xml_path.read_bytes()
+
+    return xml_data, pdf_data
+
 
 def run_fingering(
     uploaded_file,
     L,
     long_note_threshold,
     selected_positions,
-    fixed_notes=None
+    fixed_notes=None,
 ):
+    """運指を推定し、楽譜データと処理時間を返す。
+
+    fixed_notesが指定された場合は固定条件付きで推定する。
     """
-    楽譜から運指を推定し、
-    MusicXML・PDF・処理時間などを返す。
-
-    fixed_notes=None:
-        初回の運指提案
-
-    fixed_notesが指定されている場合:
-        固定条件付きの運指再提案
-    """
-
     with tempfile.TemporaryDirectory() as temp_dir:
+        directory = Path(temp_dir)
 
-        # ----------------------------------
         # 入力ファイルの一時保存
-        # ----------------------------------
+        suffix = Path(uploaded_file.name).suffix
+        input_path = directory / f"input{suffix}"
+        input_path.write_bytes(uploaded_file.getvalue())
 
-        input_suffix = Path(uploaded_file.name).suffix
-
-        input_path = (
-            Path(temp_dir) / f"input{input_suffix}"
-        )
-
-        input_path.write_bytes(
-            uploaded_file.getvalue()
-        )
-
-        # ----------------------------------
         # 楽譜の読み込み・解析
-        # ----------------------------------
-
-        load_start = time.perf_counter()
+        start = time.perf_counter()
 
         score, _, _, bpm = load_musicxml(input_path)
+        timeline = build_timeline_events(score)
 
-        timeline_events = build_timeline_events(score)
-
-        # 固定条件の変換
         fixed = None
 
         if fixed_notes is not None:
             fixed = build_fixed_fingers_by_event(
-                timeline_events,
-                fixed_notes
+                timeline,
+                fixed_notes,
             )
 
-        events, note_lengths = timeline_to_events(
-            timeline_events,
-            bpm
-        )
+        events, lengths = timeline_to_events(timeline, bpm)
 
-        load_seconds = (
-            time.perf_counter() - load_start
-        )
+        load_seconds = time.perf_counter() - start
 
-        # ----------------------------------
-        # 運指推定
-        # ----------------------------------
+        # 動的計画法による運指推定
+        start = time.perf_counter()
 
-        estimate_start = time.perf_counter()
-
-        best_path = estimate_fingering_segmented(
+        path = estimate_fingering_segmented(
             score,
             events,
-            note_lengths,
-            timeline_events,
+            lengths,
+            timeline,
             bpm,
             L,
             long_note_threshold=long_note_threshold,
@@ -116,59 +81,22 @@ def run_fingering(
             fixed_fingers_by_event=fixed,
         )
 
-        estimate_seconds = (
-            time.perf_counter() - estimate_start
-        )
+        estimate_seconds = time.perf_counter() - start
 
-        # ----------------------------------
-        # 楽譜への運指の書き込み
-        # ----------------------------------
+        # 運指の書き込み・楽譜の出力
+        start = time.perf_counter()
 
-        output_start = time.perf_counter()
-
-        source_state_map = build_source_state_map(
-            timeline_events,
-            best_path
-        )
+        state_map = build_source_state_map(timeline, path)
 
         annotate_score_with_source_states(
             score,
-            timeline_events,
-            source_state_map
+            timeline,
+            state_map,
         )
 
-        # ----------------------------------
-        # MusicXMLの生成
-        # ----------------------------------
+        xml_data, pdf_data = export_score(score, directory)
 
-        output_path = (
-            Path(temp_dir) / "fingering_result.musicxml"
-        )
-
-        score.write(
-            "musicxml",
-            fp=str(output_path)
-        )
-
-        # ----------------------------------
-        # PDFの生成
-        # ----------------------------------
-
-        pdf_output_path = (
-            Path(temp_dir) / "fingering_result.pdf"
-        )
-
-        score.write(
-            "musicxml.pdf",
-            fp=str(pdf_output_path)
-        )
-
-        pdf_result_data = pdf_output_path.read_bytes()
-        result_data = output_path.read_bytes()
-
-        output_seconds = (
-            time.perf_counter() - output_start
-        )
+        output_seconds = time.perf_counter() - start
 
         total_seconds = (
             load_seconds
@@ -176,15 +104,11 @@ def run_fingering(
             + output_seconds
         )
 
-    # ----------------------------------
-    # 推定結果の返却
-    # ----------------------------------
-
     return {
-        "musicxml": result_data,
-        "pdf": pdf_result_data,
+        "musicxml": xml_data,
+        "pdf": pdf_data,
         "event_count": len(events),
-        "path_count": len(best_path),
+        "path_count": len(path),
         "load_seconds": load_seconds,
         "estimate_seconds": estimate_seconds,
         "output_seconds": output_seconds,
@@ -192,22 +116,14 @@ def run_fingering(
     }
 
 
-# ==========================================
-# 固定条件付き運指再提案
-# ==========================================
-
 def run_refingering(
     uploaded_file,
     fixed_notes,
     L,
     long_note_threshold,
-    selected_positions
+    selected_positions,
 ):
-    """
-    指定した固定条件で運指を再計算し、
-    MusicXMLとPDFを返す。
-    """
-
+    """固定条件付きで運指を再提案し、MusicXML・PDFを返す。"""
     result = run_fingering(
         uploaded_file=uploaded_file,
         L=L,
