@@ -1,4 +1,4 @@
-﻿"""
+"""
 楽譜への運指の書き込み・出力処理
 
 ・運指の表示文字列の生成
@@ -15,13 +15,13 @@ from music21 import (
     stream,
 )
 
-from generators.state_generator import Strings
+from generators.state_generator import STRINGS
 from score.note_mapping import build_source_item_map
 
 
 def fingering_label(state):
 
-    string_name = Strings[state.sp][0]
+    string_name = STRINGS[state.sp][0]
 
     return f"{string_name}線-{state.fn}"
 
@@ -187,7 +187,7 @@ def annotate_score_with_source_states(
 
         text = expressions.TextExpression(
 
-            f"String:{Strings[state.sp][0]}"
+            f"String:{STRINGS[state.sp][0]}"
 
         )
 
@@ -311,7 +311,7 @@ def annotate_score_with_source_states(
 
         string_names = [
 
-            Strings[state.sp][0]
+            STRINGS[state.sp][0]
 
             for state in states
 
@@ -419,7 +419,7 @@ def annotate_score_with_fingering(
 
             text = expressions.TextExpression(
 
-                f"String:{Strings[state.sp][0]}"
+                f"String:{STRINGS[state.sp][0]}"
 
             )
 
@@ -469,7 +469,7 @@ def annotate_score_with_fingering(
 
             string_names = [
 
-                Strings[state.sp][0]
+                STRINGS[state.sp][0]
 
                 for state in states
 

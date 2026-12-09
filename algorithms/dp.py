@@ -1,4 +1,4 @@
-﻿"""
+"""
 動的計画法による運指推定処理
 
 ・運指候補の生成と絞り込み
@@ -11,7 +11,7 @@
 import math
 
 from generators.state_generator import (
-    Strings,
+    STRINGS,
     generate_event_music_states,
     generate_states_cached,
 )
@@ -654,7 +654,7 @@ def estimate_fingering_segmented(
 
 def state_to_text(state):
 
-    string_name = Strings[state.sp][0]
+    string_name = STRINGS[state.sp][0]
 
     return f"{string_name}線, {state.fn}指, HP={state.hp}, FI={state.fi}"
 

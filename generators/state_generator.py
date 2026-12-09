@@ -1,18 +1,23 @@
+
+"""単音・重音の演奏可能な運指候補を生成する。"""
+
 from functools import lru_cache
 from itertools import product
 
 from models.state import MusicState, State
 
 
-Strings = {
+# 弦番号: (弦名, 開放弦のMIDI音高)
+STRINGS = {
     0: ("G", 55),
     1: ("D", 62),
     2: ("A", 69),
     3: ("E", 76),
 }
 
-Fingers = [0, 1, 2, 3, 4]
+FINGERS = [0, 1, 2, 3, 4]
 
+# 隣接する指間の半音数
 FI_PATTERNS = [
     (1, 1, 1),
     (1, 1, 2),
@@ -26,13 +31,8 @@ FI_PATTERNS = [
 
 
 def finger_offset(fn, fi):
-    """
-    指番号とFIから、1指を基準にした半音数の差を求める。
-    """
-    if fn == 0:
-        return 0
-
-    if fn == 1:
+    """1指を基準とした指の位置を半音数で返す。"""
+    if fn in (0, 1):
         return 0
 
     if fn == 2:
@@ -44,314 +44,148 @@ def finger_offset(fn, fi):
     if fn == 4:
         return fi[0] + fi[1] + fi[2]
 
-    raise ValueError(
-        f"対応していない指番号です: fn={fn}"
-    )
+    raise ValueError(f"対応していない指番号です: fn={fn}")
 
 
 def generate_states(pitch):
-    """
-    1つのMIDIピッチから、演奏可能なState候補を生成する。
-    """
+    """指定されたMIDI音高の運指候補を生成する。"""
     states = []
 
-    for sp, (_, open_pitch) in Strings.items():
+    for sp, (_, open_pitch) in STRINGS.items():
         semitone = pitch - open_pitch
 
         if semitone < 0:
             continue
 
         for fi in FI_PATTERNS:
-            for fn in Fingers:
-
-                # 開放弦の場合
+            for fn in FINGERS:
+                # 開放弦
                 if fn == 0:
                     if semitone == 0:
-                        states.append(
-                            State(
-                                sp=sp,
-                                fn=fn,
-                                hp=0,
-                                fi=fi
-                            )
-                        )
-
+                        states.append(State(sp, fn, 0, fi))
                     continue
 
-                # 押弦の場合
-                offset = finger_offset(fn, fi)
-                hp = semitone - offset - 1
+                # 押弦位置からHPを求める
+                hp = semitone - finger_offset(fn, fi) - 1
 
-                # 有効なポジションの場合だけ追加する
                 if 0 <= hp < 24:
-                    states.append(
-                        State(
-                            sp=sp,
-                            fn=fn,
-                            hp=hp,
-                            fi=fi
-                        )
-                    )
+                    states.append(State(sp, fn, hp, fi))
 
     return tuple(states)
 
+
 @lru_cache(maxsize=None)
 def generate_states_cached(pitch):
-    """
-    generate_statesの結果をキャッシュする。
-    """
+    """音高ごとの運指候補をキャッシュする。"""
     return generate_states(pitch)
 
 
-def generate_single_music_states(
-        pitch,
-        generate_states_func
-):
-    """
-    単音のState候補をMusicStateとしてまとめる。
-    """
-    return tuple(
-        MusicState((state,))
-        for state in generate_states_func(pitch)
-    )
+def is_valid_combination(states):
+    """複数音の運指の組合せが演奏可能か判定する。"""
+    strings = [state.sp for state in states]
 
-
-def is_valid_multiple_state_combination(states):
-    """
-    二重音・三重音・四重音のStateが演奏可能か判定する。
-    """
-
-    string_numbers = [
-        state.sp
-        for state in states
-    ]
-
-    # 同じ弦で複数の音は演奏できない
-    if len(set(string_numbers)) != len(string_numbers):
+    # 同じ弦を重複して使用しない
+    if len(set(strings)) != len(strings):
         return False
 
-    # 低い音から高い音へG-D-A-Eの順にする
-    if string_numbers != sorted(string_numbers):
+    # 低音から高音へ弦を割り当てる
+    if strings != sorted(strings):
         return False
 
-    # 使用する弦が隣り合っていること
-    for i in range(len(string_numbers) - 1):
-        if string_numbers[i + 1] - string_numbers[i] != 1:
+    # 使用する弦は隣接していること
+    for i in range(len(strings) - 1):
+        if strings[i + 1] - strings[i] != 1:
             return False
 
-    # 同じポジションで演奏する
-    # 開放弦以外のHPを取得する
-    pressed_positions = {
-        state.hp
-        for state in states
-        if state.fn != 0
+    # 押弦する音は同じHPを使用する
+    pressed_hp = {
+        state.hp for state in states if state.fn != 0
     }
 
-    # 押弦している音同士は同じポジションにする
-    if len(pressed_positions) > 1:
+    if len(pressed_hp) > 1:
         return False
 
-    # 開放弦以外のFIを取得する
-    pressed_fi_patterns = {
-        state.fi
-        for state in states
-        if state.fn != 0
+    # 押弦する音は同じFIを使用する
+    pressed_fi = {
+        state.fi for state in states if state.fn != 0
     }
 
-    # 押弦している音同士では同じFIを使用する
-    if len(pressed_fi_patterns) > 1:
+    if len(pressed_fi) > 1:
         return False
 
-    
-    # 同じ指を複数の弦で使用する場合の判定
+    # 同じ指を使用する運指状態をまとめる
     finger_groups = {}
 
     for state in states:
-        # 開放弦は指を使用しない
-        if state.fn == 0:
-            continue
+        if state.fn != 0:
+            finger_groups.setdefault(state.fn, []).append(state)
 
-        finger_groups.setdefault(state.fn, []).append(state)
-
-    for fn, group in finger_groups.items():
+    for group in finger_groups.values():
         if len(group) <= 1:
             continue
 
-        # 同じ指を3本以上の弦で使用しない
+        # 同じ指で押さえる弦は最大2本
         if len(group) > 2:
             return False
 
-        state1, state2 = group
+        s1, s2 = group
 
-        # 隣接する弦であること
-        if abs(state1.sp - state2.sp) != 1:
+        # 同じ指で押さえる弦は隣接していること
+        if abs(s1.sp - s2.sp) != 1:
             return False
 
         # 開放弦からの押弦位置が一致すること
-        open_pitch1 = Strings[state1.sp][1]
-        open_pitch2 = Strings[state2.sp][1]
+        pos1 = s1.hp + finger_offset(s1.fn, s1.fi) + 1
+        pos2 = s2.hp + finger_offset(s2.fn, s2.fi) + 1
 
-        position1 = (
-            state1.hp
-            + finger_offset(state1.fn, state1.fi)
-            + 1
-        )
-        position2 = (
-            state2.hp
-            + finger_offset(state2.fn, state2.fi)
-            + 1
-        )
-
-        if position1 != position2:
+        if pos1 != pos2:
             return False
-
 
     return True
 
 
-
-def generate_multiple_music_states(
-        pitches,
-        generate_states_func
-):
-
-    """
-    二重音・三重音・四重音が演奏できるMusicState候補を生成する
-    """
-
-    state_groups = [
-        generate_states_func(pitch)
-        for pitch in pitches
-    ]
-
-    music_states = []
-
-    for states in product(*state_groups):
-        if not is_valid_multiple_state_combination(states):
-            continue
-
-        music_states.append(
-            MusicState(tuple(states))
-        )
-
-    return tuple(music_states)
-
-
-
-def generate_double_music_states(
-        pitch_low,
-        pitch_high,
-        generate_states_func
-):
-
-    """
-    二重音を演奏可能なMusicState候補を生成する
-    """
-    return generate_multiple_music_states(
-        (pitch_low, pitch_high),
-        generate_states_func
+def generate_single_music_states(pitch, state_func):
+    """単音の運指候補をMusicStateに変換する。"""
+    return tuple(
+        MusicState((state,))
+        for state in state_func(pitch)
     )
 
 
-def generate_triple_music_states(
-        pitch_low,
-        pitch_middle,
-        pitch_high,
-        generate_states_func
-):
+def generate_multiple_music_states(pitches, state_func):
+    """複数音の演奏可能な運指候補を生成する。"""
+    groups = [state_func(pitch) for pitch in pitches]
+    candidates = []
 
-    """
-    三重音を演奏可能なMusicState候補を生成する
-    """
-    return generate_multiple_music_states(
-        (
-        pitch_low,
-        pitch_middle,
-        pitch_high
-        ),
-        generate_states_func
-    )
+    for states in product(*groups):
+        if is_valid_combination(states):
+            candidates.append(MusicState(tuple(states)))
 
-def generate_quadruple_music_states(
-        pitch_1,
-        pitch_2,
-        pitch_3,
-        pitch_4,
-        generate_states_func
-):
-    """
-    四重音を演奏可能なMusicState候補を生成する
-    """
-    return generate_multiple_music_states(
-        (
-            pitch_1,
-            pitch_2,
-            pitch_3,
-            pitch_4,
-        ),
-        generate_states_func
-    )
+    return tuple(candidates)
+
 
 def generate_event_music_states(
-        event,
-        generate_states_func=generate_states_cached
+    event, state_func=generate_states_cached
 ):
+    """1〜4音のイベントに対する運指候補を生成する。"""
+    count = len(event)
 
-    """
-    単音・二重音・三重音・四重音のイベントから
-    MusicState候補を生成する。
+    if count == 1:
+        return generate_single_music_states(event[0], state_func)
 
-    eventの例:
-        単音:   [69]
-        二重音: [62, 69]
-        三重音: [55, 62, 69]
-        四重音: [55, 62, 69, 76]
-    """
+    if 2 <= count <= 4:
+        return generate_multiple_music_states(event, state_func)
 
-    if len(event) == 1:
-        return generate_single_music_states(
-            event[0],
-            generate_states_func
-        )
-
-    if len(event) == 2:
-        return generate_double_music_states(
-            event[0],
-            event[1],
-            generate_states_func
-        )
-
-    if len(event) == 3:
-        return generate_triple_music_states(
-            event[0],
-            event[1],
-            event[2],
-            generate_states_func
-        )
-
-    if len(event) == 4:
-        return generate_quadruple_music_states(
-            event[0],
-            event[1],
-            event[2],
-            event[3],
-            generate_states_func
-        )
-
-    raise ValueError(
-        "１～４音に対応。"
-    )
-
+    raise ValueError("１～４音に対応。")
 
 
 if __name__ == "__main__":
+    # 単音・重音・同音高の複数声部の候補生成テスト
     test_events = [
         [69],
         [62, 69],
         [55, 62, 69],
         [55, 62, 69, 76],
-
-        # 2声で同じ音が同時に鳴るケース
         [69, 69],
     ]
 

@@ -14,8 +14,8 @@ from functools import lru_cache
 
 from algorithms.cost_parameters import PARAMS
 from generators.state_generator import (
-    Strings,
-    Fingers,
+    STRINGS,
+    FINGERS,
     finger_offset,
 )
 
@@ -87,7 +87,7 @@ def is_valid_state(state, pitch):
     hp = state.hp
     fi = state.fi
 
-    open_pitch = Strings[sp][1]
+    open_pitch = STRINGS[sp][1]
     semitone = pitch - open_pitch
 
     if semitone < 0:
@@ -117,8 +117,8 @@ def C_SP_transition(sp_i, sp_j):
 
     denom = 0.0
 
-    for sp_p in Strings.keys():
-        for sp_q in Strings.keys():
+    for sp_p in STRINGS.keys():
+        for sp_q in STRINGS.keys():
             xpq = abs(sp_p - sp_q)
             denom += normal_pdf(xpq, 0, sigma2_1)
 
@@ -188,7 +188,7 @@ def C_SP_press(sp_i, e):
 
     denom = 0.0
 
-    for sp_p in Strings.keys():
+    for sp_p in STRINGS.keys():
         denom += normal_pdf(sp_p, 0, sigma2_3)
 
     easy_part = (1 / 4) * (1 - e)
@@ -219,7 +219,7 @@ def C_FN_press(fn_i, e):
 
     denom = 0.0
 
-    for fn_p in Fingers:
+    for fn_p in FINGERS:
         denom += normal_pdf(x2[fn_p], 0, sigma2_4)
 
     expression_part = (
