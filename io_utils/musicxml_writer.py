@@ -564,12 +564,3 @@ def write_annotated_outputs(score, output_base):
         print("先に出力された .musicxml を MuseScore で開くとPDF保存できます。")
 
         print("エラー内容:", e)
-
-
-
-
-
-
-
-# キャッシュ確認用
-

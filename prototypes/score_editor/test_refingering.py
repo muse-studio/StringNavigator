@@ -6,13 +6,10 @@ from music21 import converter
 
 from algorithms.fixed_fingering import build_fixed_fingers_by_event
 
-from fingering_1to4voices_cached_fixed import (
-    build_timeline_events,
-    timeline_to_events,
-    estimate_fingering_segmented,
-    build_source_state_map,
-    annotate_score_with_source_states,
-)
+from score.timeline import build_timeline_events, timeline_to_events
+from algorithms.dp import estimate_fingering_segmented
+from score.note_mapping import build_source_state_map
+from io_utils.musicxml_writer import annotate_score_with_source_states
 
 # 入力ファイル
 input_path = "prototypes/score_editor/test.musicxml"
