@@ -1,144 +1,80 @@
 
-"""
-楽譜のタイムラインイベント生成処理
-
-・各音符の開始時刻、終了時刻、音高の取得
-・音符ごとのsource_idの付与
-・同時に鳴っている音符のグループ化
-・動的計画法で使用するデータ形式への変換
-"""
+"""楽譜から時系列イベントを生成し、DP用データに変換する。"""
 
 from music21 import note, chord
 
 
-# ==========================================
-# タイムラインイベントの生成
-# ==========================================
-
 def build_timeline_events(score):
-    """
-    楽譜を時間区間に分割し、
-    各区間で実際に鳴っている音高を取得する。
-    """
+    """各時間区間で同時に鳴っている音符を取得する。"""
+    notes = []
 
-    elements = list(score.flatten().notes)
-
-    note_infos = []
-
-    # 各音の開始時刻・終了時刻・pitchを保存
-    source_id = 0
-
-    for element in elements:
+    # 単音・重音から音符情報を取得する
+    for element in score.flatten().notes:
         start = float(element.offset)
         end = start + float(element.quarterLength)
 
-        # 単音
         if isinstance(element, note.Note):
-
-            note_infos.append({
-                "source_id": source_id,
-                "start": start,
-                "end": end,
-                "pitch": element.pitch.midi,
-                "element": element,
-                "pitch_index": 0
-            })
-
-            source_id += 1
-
-        # 重音
+            pitches = [element.pitch]
         elif isinstance(element, chord.Chord):
+            pitches = element.pitches
+        else:
+            continue
 
-            for pitch_index, pitch in enumerate(element.pitches):
-
-                note_infos.append({
-                    "source_id": source_id,
-                    "start": start,
-                    "end": end,
-                    "pitch": pitch.midi,
-                    "element": element,
-                    "pitch_index": pitch_index
-                })
-
-                source_id += 1
-
-    # 音の開始・終了時刻をすべて集める
-    time_points = set()
-
-    for info in note_infos:
-        time_points.add(info["start"])
-        time_points.add(info["end"])
-
-    time_points = sorted(time_points)
-
-    timeline_events = []
-
-    # 隣り合う時刻の間で鳴っている音を調べる
-    for i in range(len(time_points) - 1):
-        start = time_points[i]
-        end = time_points[i + 1]
-
-        active_items = []
-
-        for info in note_infos:
-            if info["start"] <= start < info["end"]:
-
-                active_items.append({
-                    "source_id": info["source_id"],
-                    "start": info["start"],
-                    "end": info["end"],
-                    "pitch": info["pitch"],
-                    "element": info["element"],
-                    "pitch_index": info["pitch_index"]
-                })
-
-        if active_items:
-
-            # pitchの低い順に並べる
-            active_items.sort(
-                key=lambda item: item["pitch"]
-            )
-
-            active_pitches = [
-                item["pitch"]
-                for item in active_items
-            ]
-
-            timeline_events.append({
+        for pitch_idx, pitch in enumerate(pitches):
+            notes.append({
+                "source_id": len(notes),
                 "start": start,
                 "end": end,
-                "pitches": active_pitches,
-                "items": active_items
+                "pitch": pitch.midi,
+                "element": element,
+                "pitch_index": pitch_idx,
             })
 
-    return timeline_events
+    # すべての音符の開始・終了時刻を取得する
+    times = sorted({
+        time
+        for item in notes
+        for time in (item["start"], item["end"])
+    })
 
+    timeline = []
 
-# ==========================================
-# DP用データへの変換
-# ==========================================
+    # 各時間区間で鳴っている音符を取得する
+    for start, end in zip(times, times[1:]):
+        items = [
+            item.copy()
+            for item in notes
+            if item["start"] <= start < item["end"]
+        ]
+
+        if not items:
+            continue
+
+        # 音高の低い順に並べる
+        items.sort(key=lambda item: item["pitch"])
+
+        timeline.append({
+            "start": start,
+            "end": end,
+            "pitches": [item["pitch"] for item in items],
+            "items": items,
+        })
+
+    return timeline
+
 
 def timeline_to_events(timeline_events, bpm):
-    """
-    timeline_eventsを
-    DPで使用するeventsとnote_lengthsに変換する。
-    """
+    """タイムラインを音高列と音符長（秒）に変換する。"""
+    sec_per_beat = 60 / bpm
 
-    seconds_per_quarter = 60 / bpm
+    events = [
+        event["pitches"]
+        for event in timeline_events
+    ]
 
-    events = []
-    note_lengths = []
+    lengths = [
+        (event["end"] - event["start"]) * sec_per_beat
+        for event in timeline_events
+    ]
 
-    for timeline_event in timeline_events:
-        pitches = timeline_event["pitches"]
-
-        start = timeline_event["start"]
-        end = timeline_event["end"]
-
-        quarter_length = end - start
-        length_seconds = quarter_length * seconds_per_quarter
-
-        events.append(pitches)
-        note_lengths.append(length_seconds)
-
-    return events, note_lengths
+    return events, lengths
