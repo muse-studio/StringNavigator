@@ -5,10 +5,7 @@ import time
 from components.editor import score_editor
 from algorithms.fixed_fingering import build_fixed_fingers_by_event
 
-from services.fingering_service import (
-    run_fingering,
-    run_refingering,
-)
+from services.fingering_service import run_refingering
 
 from pathlib import Path
 
@@ -26,11 +23,10 @@ from services.edit_service import (
 )
 
 from ui.settings import show_settings
+from ui.results import show_proposal
 
 from ui.session import (
     init_session,
-    clear_results,
-    save_results,
     save_updated_score,
 )
 
@@ -130,207 +126,17 @@ with left_column:
 
     settings = show_settings()
 
-    device_mode = settings["device"]
     uploaded_file = settings["uploaded_file"]
-    output_file_name = settings["output_name"]
     skill_profile = settings["profile"]
     selected_positions = settings["positions"]
     long_note_threshold = settings["threshold"]
     L = skill_profile["L"]
 
-    st.subheader("5. 運指を提案")
-
-    execute_button = st.button(
-        "運指を提案する",
-        type="primary",
-        use_container_width=True,
-        disabled=(
-            uploaded_file is None
-            or not output_file_name.strip()
-        )
-    )
+    # 運指提案・推定結果の表示
+    show_proposal(settings)
 
 
-    # ==========================================
-    # MusicXML読み込み・運指推定・結果作成
-    # ==========================================
-
-    if execute_button:
-
-        try:
-
-            with st.spinner(
-                "運指を計算し、"
-                "結果の楽譜を作成しています..."
-            ):
-
-                result = run_fingering(
-                    uploaded_file=uploaded_file,
-                    L=L,
-                    long_note_threshold=long_note_threshold,
-                    selected_positions=selected_positions,
-                )
-
-                save_results(
-                    result,
-                    output_file_name,
-                    skill_profile["skill_level"],
-                )
-
-        except Exception as error:
-
-            st.error(
-                "運指を推定できませんでした。"
-            )
-
-            with st.expander("エラーの詳細"):
-                st.exception(error)
-
-
-    # ==========================================
-    # 保存済みの推定結果
-    # ==========================================
-
-    if (
-        "result_musicxml"
-        in st.session_state
-    ):
-
-        st.success(
-            "運指推定が完了しました。"
-        )
-
-        st.write(
-            f"演奏レベル："
-            f"{st.session_state['result_level']}"
-        )
-
-        st.write(
-            f"読み込んだ音符数："
-            f"{st.session_state['result_event_count']}"
-        )
-
-        st.write(
-            f"推定した運指数："
-            f"{st.session_state['result_path_count']}"
-        )
-
-
-        # ----------------------------------
-        # 処理時間
-        # ----------------------------------
-
-        with st.expander("処理時間"):
-
-            st.write(
-                f"楽譜の読み込み："
-                f"{st.session_state['result_load_seconds']:.2f}秒"
-            )
-
-            st.write(
-                f"運指の推定："
-                f"{st.session_state['result_estimate_seconds']:.2f}秒"
-            )
-
-            st.write(
-                f"結果ファイルの作成："
-                f"{st.session_state['result_output_seconds']:.2f}秒"
-            )
-
-            st.write(
-                f"合計："
-                f"{st.session_state['result_total_seconds']:.2f}秒"
-            )
-
-
-        # ----------------------------------
-        # ダウンロード・やり直し
-        # ----------------------------------
-
-        st.subheader(
-            "6. 結果を保存"
-        )
-
-        # ----------------------------------
-        # 端末ごとにダウンロード表示を変更
-        # ----------------------------------
-
-        if device_mode == "PC":
-
-            musicxml_column, pdf_column = st.columns(2)
-
-            with musicxml_column:
-
-                st.download_button(
-                    label="MusicXMLをダウンロード",
-                    data=st.session_state[
-                        "result_musicxml"
-                    ],
-                    file_name=st.session_state[
-                        "result_download_name"
-                    ],
-                    mime="application/octet-stream",
-                    type="primary",
-                    use_container_width=True
-                )
-
-            with pdf_column:
-
-                st.download_button(
-                    label="PDFをダウンロード",
-                    data=st.session_state[
-                        "result_pdf"
-                    ],
-                    file_name=st.session_state[
-                        "result_pdf_download_name"
-                    ],
-                    mime="application/pdf",
-                    type="primary",
-                    use_container_width=True
-                )
-
-        else:
-
-            st.download_button(
-                label="PDFをダウンロード",
-                data=st.session_state[
-                    "result_pdf"
-                ],
-                file_name=st.session_state[
-                    "result_pdf_download_name"
-                ],
-                mime="application/octet-stream",
-                type="primary",
-                use_container_width=True
-            )
-
-
-        retry_button = st.button(
-            "条件を変えてやり直す",
-            use_container_width=True
-        )
-
-
-        st.caption(
-            "保存先はブラウザの設定に従います。"
-        )
-
-
-        
-
-        # ----------------------------------
-        # やり直し処理
-        # ----------------------------------
-
-        if retry_button:
-            clear_results()
-            st.rerun()
-
-
-# ==========================================
-# 右側：楽譜プレビュー欄
-# ==========================================
-
+# 右側：楽譜プレビュー
 with right_column:
 
     st.subheader("楽譜プレビュー")
