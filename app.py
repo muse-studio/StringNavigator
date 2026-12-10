@@ -1,61 +1,31 @@
-import tempfile
-from components.editor import score_editor
-from algorithms.fixed_fingering import build_fixed_fingers_by_event
 
-from services.fingering_service import run_refingering
-
-from pathlib import Path
+# StringNavigatorのメイン画面
 
 import streamlit as st
 
-from io_utils.musicxml_io import load_musicxml
-from score.timeline import build_timeline_events
-
-
-from ui.preview import show_preview
-
-from services.edit_service import (
-    merge_edits,
-    build_edit_history,
-)
-
+from services.fingering_service import run_refingering
 from ui.settings import show_settings
 from ui.results import show_proposal
-
+from ui.preview import show_preview
+from ui.editor import show_editor
 from ui.session import (
     init_session,
     save_updated_score,
 )
 
 
-
-
-
-
-
-
-
-
-
-
-
-# ==========================================
 # ページの基本設定
-# ==========================================
-
 st.set_page_config(
     page_title="StringNavigator",
     page_icon="🎻",
-    layout="wide"
+    layout="wide",
 )
 
+# セッション状態の初期化
 init_session()
 
 
-# ==========================================
-# primaryボタンだけ赤色にする
-# ==========================================
-
+# primaryボタンの配色設定
 st.markdown(
     """
     <style>
@@ -66,6 +36,7 @@ st.markdown(
         color: white !important;
     }
 
+    /* 通常のprimaryボタンのホバー時 */
     div[data-testid="stButton"] button[kind="primary"]:hover {
         background-color: #e84343 !important;
         border-color: #e84343 !important;
@@ -79,6 +50,7 @@ st.markdown(
         color: white !important;
     }
 
+    /* ダウンロードボタンのホバー時 */
     div[data-testid="stDownloadButton"] button[kind="primary"]:hover {
         background-color: #e84343 !important;
         border-color: #e84343 !important;
@@ -86,17 +58,14 @@ st.markdown(
     }
     </style>
     """,
-    unsafe_allow_html=True
+    unsafe_allow_html=True,
 )
 
 
-
-# ==========================================
-# タイトル・説明
-# ==========================================
-
+# タイトルの表示
 st.title("🎻 StringNavigator")
 
+# システムの説明
 st.write(
     "MusicXML形式の楽譜から、"
     "ヴァイオリンの運指を提案します。"
@@ -105,28 +74,32 @@ st.write(
 st.divider()
 
 
-# ==========================================
-# 左右の表示領域
-# ==========================================
-
+# 左右の表示領域の作成
 left_column, right_column = st.columns(
     [1, 1.5],
-    gap="large"
+    gap="large",
 )
 
 
-# ==========================================
-# 左側：操作欄
-# ==========================================
-
+# 左側：操作画面
 with left_column:
 
+    # 楽譜選択・演奏条件の設定
     settings = show_settings()
 
+    # 楽譜ファイルの取得
     uploaded_file = settings["uploaded_file"]
+
+    # 演奏技術プロフィールの取得
     skill_profile = settings["profile"]
+
+    # 使用可能なポジションの取得
     selected_positions = settings["positions"]
+
+    # 長音符による区間分割の閾値の取得
     long_note_threshold = settings["threshold"]
+
+    # 表現度の計算に使用するパラメータの取得
     L = skill_profile["L"]
 
     # 運指提案・推定結果の表示
@@ -135,176 +108,32 @@ with left_column:
 
 # 右側：楽譜プレビュー
 with right_column:
+
     # 楽譜プレビューの表示
     show_preview(uploaded_file)
 
 
-# ==========================================
-# 運指付き楽譜の編集
-# ==========================================
-
-# ==========================================
-# 過去の修正指番号を保持
-# ==========================================
+# 運指付き楽譜の編集・再提案
+show_editor(settings)
 
 
-
-if "result_musicxml" in st.session_state:
-
-    st.divider()
-
-    st.subheader("運指付き楽譜の編集")
-
-    st.caption(
-        "運指推定後の楽譜を表示します。"
-    )
-
-    musicxml_data = st.session_state[
-        "result_musicxml"
-    ]
-
-    if isinstance(musicxml_data, bytes):
-        musicxml_text = musicxml_data.decode("utf-8")
-    else:
-        musicxml_text = musicxml_data
-
-    editor_result = score_editor(
-        data={"musicxml": musicxml_text},
-        key="main_score_editor",
-    )
-
-    # JavaScriptから指番号の修正情報を取得
-    if editor_result is not None:
-
-        edited_notes = getattr(
-            editor_result,
-            "edited_notes",
-            None
-        )
-
-        if edited_notes is not None:
-
-            st.write("修正した指番号")
-            st.json(edited_notes)
-
-
-            # 元のMusicXMLから再提案用の楽譜を読み込む
-            if uploaded_file is not None:
-
-                with tempfile.TemporaryDirectory() as temp_dir:
-
-                    input_suffix = Path(uploaded_file.name).suffix
-
-                    original_path = (
-                        Path(temp_dir) / f"original{input_suffix}"
-                    )
-
-                    original_path.write_bytes(
-                        uploaded_file.getvalue()
-                    )
-
-                    original_score, _, _, original_bpm = load_musicxml(
-                        original_path
-                    )
-
-                    original_timeline = build_timeline_events(
-                        original_score
-                    )
-
-                    fixed = build_fixed_fingers_by_event(
-                        original_timeline,
-                        edited_notes
-                    )
-
-                    fixed_summary = [
-                        (i, item)
-                        for i, item in enumerate(fixed)
-                        if item
-                    ]
-
-                    st.write("DP用の固定指番号")
-                    st.write(fixed_summary)
-
-                    st.write("BPM:", original_bpm)
-
-                    # ==========================================
-                    # 固定指番号による運指の再提案
-                    # ==========================================
-
-                    keep_previous = st.checkbox(
-                        "過去の修正を維持する",
-                        value=True,
-                        key="keep_previous_fingering",
-                        help=(
-                            "ON：過去と今回の修正を固定します。"
-                            "OFF：今回の修正だけを固定します。"
-                        ),
-                    )
-
-                    if st.button(
-                        "固定指番号で再提案",
-                        key="main_refingering_button"
-                    ):
-
-                        try:
-                            # 過去の修正を利用するか選択
-                            merged_notes = merge_edits(
-                                st.session_state["fixed_notes"],
-                                edited_notes,
-                                keep_previous,
-                            )
-
-                            # 統合した修正情報をDP用固定条件に変換
-                            fixed = build_fixed_fingers_by_event(
-                                original_timeline,
-                                merged_notes
-                            )
-
-                            with st.spinner("運指を再計算しています..."):
-
-                                updated_musicxml, updated_pdf = run_refingering(
-                                    uploaded_file=uploaded_file,
-                                    fixed_notes=merged_notes,
-                                    L=L,
-                                    long_note_threshold=long_note_threshold,
-                                    selected_positions=selected_positions
-                                )
-                            # 再提案が成功した場合のみ固定情報を保存
-                            st.session_state["fixed_notes"] = merged_notes    
-
-                            # 今回の修正を履歴に追加
-                            st.session_state["edit_history"].extend(
-                                build_edit_history(edited_notes)
-                            )
-
-                            save_updated_score(
-                                updated_musicxml,
-                                updated_pdf,
-                            )
-
-                            # 画面を更新
-                            st.rerun()
-
-                        except Exception as error:
-                            st.error(
-                                "固定指番号による再提案に失敗しました。"
-                            )
-                            st.exception(error)
-
-# ==========================================
-# 現在の固定指番号の一覧
-# ==========================================
-
+# 現在の固定指番号の表示
 st.subheader("現在の固定指番号")
 
+# 保存済み固定指番号の取得
 fixed_notes = st.session_state.get("fixed_notes", [])
 
+# 固定されている音符数の表示
 st.write("固定されている音符数:", len(fixed_notes))
 
+
+# 固定指番号が存在する場合
 if fixed_notes:
 
+    # 固定指番号の表示用リスト
     fixed_table = []
 
+    # 各固定指番号の表示情報の生成
     for i, note in enumerate(fixed_notes):
 
         fixed_table.append({
@@ -315,18 +144,17 @@ if fixed_notes:
             "固定指番号": note.get("fingering"),
         })
 
+    # 固定指番号の一覧表示
     st.dataframe(
         fixed_table,
         use_container_width=True,
-        hide_index=True
+        hide_index=True,
     )
 
-    # ==========================================
     # 固定指番号の個別解除
-    # ==========================================
-
     st.markdown("**固定指番号の個別解除**")
 
+    # 解除する固定指番号の選択
     selected_fixed = st.selectbox(
         "解除する固定指番号を選択",
         options=list(range(len(fixed_notes))),
@@ -336,107 +164,139 @@ if fixed_notes:
             f"MIDI{fixed_notes[i].get('midi')} / "
             f"指番号{fixed_notes[i].get('fingering')}"
         ),
-        key="selected_fixed_to_remove"
+        key="selected_fixed_to_remove",
     )
 
+    # 固定条件の解除ボタン
     if st.button(
         "選択した固定条件を解除",
-        key="remove_selected_fixed"
+        key="remove_selected_fixed",
     ):
+
+        # 選択された固定指番号の削除
         st.session_state["fixed_notes"].pop(selected_fixed)
+
+        # 画面の再実行
         st.rerun()
 
-    # ==========================================
-    # 残りの固定条件で運指を再提案
-    # ==========================================
-
+    # 残りの固定条件による再提案
     st.markdown("**固定条件を反映した運指の再提案**")
 
+    # 再提案ボタンの表示
     if st.button(
         "残りの固定条件で再提案",
         key="refingering_after_removal",
-        disabled=(uploaded_file is None)
+        disabled=(uploaded_file is None),
     ):
+
         try:
+
+            # 残りの固定指番号のコピー
             remaining_notes = [
                 note.copy()
                 for note in st.session_state["fixed_notes"]
             ]
 
-            with st.spinner("残りの固定条件で運指を再計算しています..."):
+            # 運指再計算中のメッセージ表示
+            with st.spinner(
+                "残りの固定条件で運指を再計算しています..."
+            ):
+
+                # 残りの固定条件に基づく運指の再提案
                 updated_musicxml, updated_pdf = run_refingering(
                     uploaded_file=uploaded_file,
                     fixed_notes=remaining_notes,
                     L=L,
                     long_note_threshold=long_note_threshold,
-                    selected_positions=selected_positions
+                    selected_positions=selected_positions,
                 )
 
+            # 再提案結果の保存
             save_updated_score(
                 updated_musicxml,
                 updated_pdf,
             )
 
-            # 修正履歴は変更しない
+            # 修正履歴を保持したまま画面を再実行
             st.rerun()
 
+        # 再提案失敗時のエラー表示
         except Exception as error:
-            st.error("残りの固定条件による再提案に失敗しました。")
+            st.error(
+                "残りの固定条件による再提案に失敗しました。"
+            )
             st.exception(error)
 
+# 固定指番号が存在しない場合
 else:
     st.info("現在、固定されている指番号はありません。")
 
-# ==========================================
-# 固定条件が0件の場合の再提案
-# ==========================================
 
+# 固定条件が存在せず推定結果が存在する場合
 if (
     not st.session_state["fixed_notes"]
     and "result_musicxml" in st.session_state
 ):
+
+    # 固定条件なしの再提案ボタン
     if st.button(
         "固定条件なしで再提案",
         key="refingering_without_fixed",
-        disabled=(uploaded_file is None)
+        disabled=(uploaded_file is None),
     ):
+
         try:
-            with st.spinner("固定条件なしで運指を再計算しています..."):
+
+            # 運指再計算中のメッセージ表示
+            with st.spinner(
+                "固定条件なしで運指を再計算しています..."
+            ):
+
+                # 固定条件を使用しない運指の再提案
                 updated_musicxml, updated_pdf = run_refingering(
                     uploaded_file=uploaded_file,
                     fixed_notes=[],
                     L=L,
                     long_note_threshold=long_note_threshold,
-                    selected_positions=selected_positions
+                    selected_positions=selected_positions,
                 )
 
+            # 再提案結果の保存
             save_updated_score(
                 updated_musicxml,
                 updated_pdf,
             )
 
-            # 修正履歴は保持する
+            # 修正履歴を保持したまま画面を再実行
             st.rerun()
 
+        # 再提案失敗時のエラー表示
         except Exception as error:
-            st.error("固定条件なしの再提案に失敗しました。")
-            st.exception(error)    
+            st.error(
+                "固定条件なしの再提案に失敗しました。"
+            )
+            st.exception(error)
 
-# ==========================================
-# 修正履歴の表示
-# ==========================================
 
+# 指番号の修正履歴の表示
 st.subheader("指番号の修正履歴")
 
+# 保存済み修正履歴の取得
 history = st.session_state["edit_history"]
 
+# 修正履歴数の表示
 st.write("保存された修正履歴数:", len(history))
 
+
+# 修正履歴が存在する場合
 if history:
 
+    # 修正履歴の表示用リスト
     history_table = []
 
+    # 各修正履歴の表示情報の生成
     for item in history:
+
         history_table.append({
             "修正日時": item.get("timestamp", ""),
             "小節": item.get("measureNumber", ""),
@@ -444,24 +304,24 @@ if history:
             "変更前": item.get("before_fingering"),
             "変更後": item.get(
                 "after_fingering",
-                item.get("fingering")
+                item.get("fingering"),
             ),
         })
 
+    # 修正履歴の一覧表示
     st.dataframe(
         history_table,
         use_container_width=True,
-        hide_index=True
+        hide_index=True,
     )
 
-    # ==========================================
     # 修正履歴の個別削除
-    # ==========================================
-
     st.markdown("**修正履歴の個別削除**")
 
+    # 選択可能な修正履歴の番号
     history_options = list(range(len(history)))
 
+    # 削除する修正履歴の選択
     selected_history = st.selectbox(
         "削除する修正履歴を選択",
         options=history_options,
@@ -473,54 +333,79 @@ if history:
             f" → "
             f"{history[i].get('after_fingering', '?')}"
         ),
-        key="selected_history_to_delete"
+        key="selected_history_to_delete",
     )
 
+    # 修正履歴の個別削除ボタン
     if st.button(
         "選択した履歴を削除",
-        key="delete_selected_history"
+        key="delete_selected_history",
     ):
+
+        # 選択された修正履歴の削除
         st.session_state["edit_history"].pop(
             selected_history
         )
 
+        # 削除完了メッセージ
         st.success("選択した修正履歴を削除しました。")
+
+        # 画面の再実行
         st.rerun()
 
-    # ==========================================
-    # 修正履歴の一括削除
-    # ==========================================
-
+    # 一括削除の確認状態の初期化
     if "confirm_clear_history" not in st.session_state:
         st.session_state["confirm_clear_history"] = False
 
+    # 一括削除の確認前
     if not st.session_state["confirm_clear_history"]:
 
+        # 修正履歴の一括削除ボタン
         if st.button("修正履歴をすべて削除"):
+
+            # 一括削除の確認状態への変更
             st.session_state["confirm_clear_history"] = True
+
+            # 画面の再実行
             st.rerun()
 
+    # 一括削除の確認中
     else:
 
+        # 一括削除の警告表示
         st.warning(
             "すべての修正履歴を削除します。"
             "この操作は取り消せません。"
         )
 
+        # 削除・キャンセルボタンの配置
         delete_col, cancel_col = st.columns(2)
 
+        # 削除ボタンの表示
         with delete_col:
+
             if st.button("削除する", type="primary"):
+
+                # 修正履歴の全件削除
                 st.session_state["edit_history"] = []
+
+                # 一括削除の確認状態の解除
                 st.session_state["confirm_clear_history"] = False
+
+                # 画面の再実行
                 st.rerun()
 
+        # キャンセルボタンの表示
         with cancel_col:
+
             if st.button("キャンセル"):
+
+                # 一括削除の確認状態の解除
                 st.session_state["confirm_clear_history"] = False
+
+                # 画面の再実行
                 st.rerun()
 
-
-
+# 修正履歴が存在しない場合
 else:
     st.info("修正履歴はまだありません。")
