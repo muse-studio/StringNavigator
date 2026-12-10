@@ -1,33 +1,447 @@
-export default async function(component) {
-    const { data, parentElement, setStateValue } = component;
-    const xml = data?.musicxml;
 
-    if (!xml) {
-        console.log("MusicXMLはまだ渡されていません");
+/**
+ * OSMDを使用した楽譜表示・編集コンポーネント
+ *
+ * ・MusicXMLの表示
+ * ・音符と符頭の対応付け
+ * ・指番号の編集
+ * ・フレーズの範囲選択
+ * ・修正情報のPython側への送信
+ */
+
+const OSMD_URL =
+    "https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.9.5/build/opensheetmusicdisplay.min.js";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const SELECTED_COLOR = "blue";
+const PHRASE_COLOR = "#B8DDF5";
+const PHRASE_OPACITY = 0.3;
+const PHRASE_PADDING = 8;
+
+
+// OSMDの読み込み
+
+async function loadOSMD() {
+    if (window.opensheetmusicdisplay) {
         return;
     }
 
-    console.log(`MusicXML受信成功（${xml.length}文字）`);
+    await new Promise((resolve, reject) => {
+        const script = document.createElement("script");
 
-    // OSMDの読み込み完了を待つ
-    if (!window.opensheetmusicdisplay) {
-        await new Promise((resolve, reject) => {
-            const script = document.createElement("script");
-            script.src =
-                "https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.9.5/build/opensheetmusicdisplay.min.js";
+        script.src = OSMD_URL;
+        script.onload = resolve;
+        script.onerror = () => reject(
+            new Error("OSMDの読み込みに失敗しました")
+        );
 
-            script.onload = resolve;
-            script.onerror = () => reject(
-                new Error("OSMDの読み込みに失敗しました")
-            );
+        document.head.appendChild(script);
+    });
+}
 
-            document.head.appendChild(script);
+
+// 符頭の色変更
+
+function setHeadColor(head, color = "") {
+    if (!head) return;
+
+    head.style.fill = color;
+
+    head.querySelectorAll("path").forEach(path => {
+        path.style.fill = color;
+    });
+}
+
+
+function selectPhraseHead(head) {
+    head.classList.add("phrase-selected-head");
+    setHeadColor(head, SELECTED_COLOR);
+}
+
+
+function clearPhraseHighlights(scoreElement) {
+    scoreElement
+        .querySelectorAll(".phrase-selected-head")
+        .forEach(head => {
+            setHeadColor(head);
+            head.classList.remove("phrase-selected-head");
         });
+
+    scoreElement
+        .querySelectorAll(".phrase-highlight")
+        .forEach(rect => rect.remove());
+}
+
+
+// OSMD内部の音符の検索
+
+function findVoiceEntry(osmd, vexflowId) {
+    for (const row of osmd.GraphicSheet.measureList) {
+        for (const measure of row) {
+            if (!measure) continue;
+
+            for (const staffEntry of measure.staffEntries) {
+                for (const voiceEntry of staffEntry.graphicalVoiceEntries) {
+                    const vfNote = voiceEntry.mVexFlowStaveNote;
+
+                    if (vfNote?.attrs?.id === vexflowId) {
+                        return {
+                            measure,
+                            voiceEntry
+                        };
+                    }
+                }
+            }
+        }
     }
 
-    console.log("OSMDライブラリの読み込み完了");
+    return null;
+}
 
-    // 楽譜表示領域を取得
+
+// 符頭と音符の対応付け
+
+function getCenterY(element) {
+    const rect = element.getBoundingClientRect();
+
+    return rect.top + rect.height / 2;
+}
+
+
+function getClickedNote(notehead, staveNote, voiceEntry) {
+    // 符頭を画面上の高い位置から並べる
+    const heads = Array.from(
+        staveNote.querySelectorAll(".vf-notehead")
+    ).sort(
+        (a, b) => getCenterY(a) - getCenterY(b)
+    );
+
+    // OSMD内部の音符を高音から低音の順に並べる
+    const notes = [...voiceEntry.notes].sort(
+        (a, b) =>
+            b.sourceNote.halfTone - a.sourceNote.halfTone
+    );
+
+    const index = heads.indexOf(notehead);
+
+    if (index < 0 || heads.length !== notes.length) {
+        console.warn("符頭と音符の対応付けに失敗しました");
+        return null;
+    }
+
+    const graphicalNote = notes[index];
+
+    if (!graphicalNote) {
+        return null;
+    }
+
+    return {
+        sourceNote: graphicalNote.sourceNote,
+        notes,
+        index
+    };
+}
+
+
+// 指番号の取得
+
+function getFingeringValues(voiceEntry) {
+    const text = voiceEntry.notes
+        .map(note => note.sourceNote?.Fingering?.value)
+        .find(value =>
+            value !== undefined && value !== null
+        );
+
+    return String(text ?? "")
+        .split(/\r?\n/)
+        .map(value => value.trim());
+}
+
+
+function getOriginalFinger(fingers, notes, index) {
+    if (
+        fingers.length !== notes.length ||
+        index < 0 ||
+        !/^[0-4]$/.test(fingers[index])
+    ) {
+        return null;
+    }
+
+    return Number(fingers[index]);
+}
+
+
+// 音符の識別情報の取得
+
+function getNoteInfo(sourceNote, measure, finger) {
+    const voiceEntry = sourceNote.voiceEntry;
+
+    const measureStart = voiceEntry
+        ?.parentSourceStaffEntry
+        ?.verticalContainerParent
+        ?.parentMeasure
+        ?.absoluteTimestamp
+        ?.realValue;
+
+    const noteStart = voiceEntry?.Timestamp?.realValue;
+
+    // music21の四分音符単位に変換
+    const offset = (measureStart + noteStart) * 4;
+
+    return {
+        partId: voiceEntry?.ParentVoice?.parent?.idString,
+        voiceId: voiceEntry?.ParentVoice?.voiceId,
+        measureNumber: measure.measureNumber,
+        offset,
+        midi: sourceNote.halfTone + 12,
+        fingering: finger
+    };
+}
+
+
+// フレーズ選択範囲の背景表示
+
+function getStaffRects(svg) {
+    return Array.from(
+        svg.querySelectorAll(".staffline")
+    ).map(
+        element => element.getBoundingClientRect()
+    ).sort(
+        (a, b) => a.top - b.top
+    );
+}
+
+
+function findStaffIndex(staves, y) {
+    let closestIndex = -1;
+    let minDistance = Infinity;
+
+    staves.forEach((rect, index) => {
+        const distance = Math.max(
+            rect.top - y,
+            0,
+            y - rect.bottom
+        );
+
+        if (distance < minDistance) {
+            minDistance = distance;
+            closestIndex = index;
+        }
+    });
+
+    return closestIndex;
+}
+
+
+function createSvgConverter(svg) {
+    const matrix = svg.getScreenCTM();
+
+    if (!matrix) {
+        return null;
+    }
+
+    const inverse = matrix.inverse();
+    const point = svg.createSVGPoint();
+
+    return function(x, y) {
+        point.x = x;
+        point.y = y;
+
+        return point.matrixTransform(inverse);
+    };
+}
+
+
+function drawHighlight(svg, toSvg, left, right, top, bottom) {
+    const p1 = toSvg(left, top);
+    const p2 = toSvg(right, bottom);
+
+    const rect = document.createElementNS(
+        SVG_NS,
+        "rect"
+    );
+
+    rect.setAttribute("x", Math.min(p1.x, p2.x));
+    rect.setAttribute("y", Math.min(p1.y, p2.y));
+    rect.setAttribute("width", Math.abs(p2.x - p1.x));
+    rect.setAttribute("height", Math.abs(p2.y - p1.y));
+    rect.setAttribute("rx", "6");
+
+    rect.setAttribute("fill", PHRASE_COLOR);
+    rect.setAttribute("fill-opacity", PHRASE_OPACITY);
+    rect.setAttribute("pointer-events", "none");
+
+    rect.classList.add("phrase-highlight");
+
+    svg.insertBefore(rect, svg.firstChild);
+}
+
+
+function highlightPhraseRange(startHead, endHead) {
+    const svg = startHead.closest("svg");
+
+    if (!svg || svg !== endHead.closest("svg")) {
+        console.warn("異なるSVG間の選択は未対応です");
+        return;
+    }
+
+    svg.querySelectorAll(".phrase-highlight").forEach(
+        rect => rect.remove()
+    );
+
+    const startRect = startHead.getBoundingClientRect();
+    const endRect = endHead.getBoundingClientRect();
+
+    const staves = getStaffRects(svg);
+    const toSvg = createSvgConverter(svg);
+
+    if (!toSvg) return;
+
+    const startIndex = findStaffIndex(
+        staves,
+        getCenterY(startHead)
+    );
+
+    const endIndex = findStaffIndex(
+        staves,
+        getCenterY(endHead)
+    );
+
+    if (
+        startIndex < 0 ||
+        endIndex < 0 ||
+        startIndex > endIndex
+    ) {
+        console.warn("フレーズの段を取得できませんでした");
+        return;
+    }
+
+    // 選択範囲を段ごとに描画する
+    for (let i = startIndex; i <= endIndex; i++) {
+        const staff = staves[i];
+
+        const left = i === startIndex
+            ? startRect.left - PHRASE_PADDING
+            : staff.left;
+
+        const right = i === endIndex
+            ? endRect.right + PHRASE_PADDING
+            : staff.right;
+
+        const top = staff.top - PHRASE_PADDING;
+        const bottom = staff.bottom + PHRASE_PADDING;
+
+        drawHighlight(
+            svg,
+            toSvg,
+            left,
+            right,
+            top,
+            bottom
+        );
+    }
+}
+
+
+// 指番号の更新
+
+function updateFingering(sourceNote, chordInfo, newFinger) {
+    const isChord =
+        chordInfo && chordInfo.notes.length > 1;
+
+    if (
+        isChord &&
+        chordInfo.fingers.length === chordInfo.notes.length
+    ) {
+        // 重音内の選択した音符だけを変更する
+        chordInfo.fingers[chordInfo.index] = newFinger;
+
+        const owner = chordInfo.notes.find(
+            note => note.sourceNote?.Fingering
+        );
+
+        if (owner) {
+            owner.sourceNote.Fingering.value =
+                chordInfo.fingers.join("\n");
+        }
+
+        return;
+    }
+
+    // 単音、または既存の個別指番号を変更する
+    if (!sourceNote.Fingering) {
+        if (isChord) {
+            console.warn("重音の指番号データを取得できません");
+            return false;
+        }
+
+        sourceNote.Fingering = {
+            value: newFinger
+        };
+    } else {
+        sourceNote.Fingering.value = newFinger;
+    }
+
+    return true;
+}
+
+
+// 修正情報の管理
+
+function isSameNote(a, b) {
+    return (
+        a.partId === b.partId &&
+        a.voiceId === b.voiceId &&
+        a.measureNumber === b.measureNumber &&
+        a.offset === b.offset &&
+        a.midi === b.midi
+    );
+}
+
+
+function saveEditedNote(editedNotes, noteInfo, newFinger) {
+    const before = noteInfo.fingering;
+
+    const editedNote = {
+        ...noteInfo,
+
+        before_fingering:
+            before === null || before === undefined
+                ? null
+                : Number(before),
+
+        fingering: Number(newFinger)
+    };
+
+    const index = editedNotes.findIndex(
+        note => isSameNote(note, editedNote)
+    );
+
+    if (index >= 0) {
+        editedNotes[index] = editedNote;
+    } else {
+        editedNotes.push(editedNote);
+    }
+}
+
+
+// コンポーネントの初期化
+
+export default async function(component) {
+    const {
+        data,
+        parentElement,
+        setStateValue
+    } = component;
+
+    const xml = data?.musicxml;
+
+    if (!xml) {
+        return;
+    }
+
+    await loadOSMD();
+
     const scoreElement = parentElement.querySelector("#score");
 
     if (!scoreElement) {
@@ -35,843 +449,276 @@ export default async function(component) {
         return;
     }
 
-    // OSMDの初期化
-    const osmd = new window.opensheetmusicdisplay.OpenSheetMusicDisplay(
-        scoreElement,
-        {
-            autoResize: true,
-            backend: "svg"
-        }
-    );
+    const osmd =
+        new window.opensheetmusicdisplay.OpenSheetMusicDisplay(
+            scoreElement,
+            {
+                autoResize: true,
+                backend: "svg"
+            }
+        );
 
-    // MusicXMLを読み込んで楽譜を表示
     await osmd.load(xml);
     osmd.render();
 
-    // ==========================================
-    // フレーズ選択用の状態
-    // ==========================================
+    // HTML要素
+    const fingerSelect =
+        parentElement.querySelector("#finger-select");
 
-    // false：通常の指番号編集
-    // true：フレーズ範囲選択
-    let phraseSelectionMode = false;
+    const measureNumber =
+        parentElement.querySelector("#measure-number");
 
-    // ==========================================
-    // 編集モードの切り替え
-    // ==========================================
+    const notePitch =
+        parentElement.querySelector("#note-pitch");
 
-    const editModeRadios = parentElement.querySelectorAll(
-        'input[name="edit-mode"]'
-    );
+    const editModeRadios =
+        parentElement.querySelectorAll(
+            'input[name="edit-mode"]'
+        );
 
-    editModeRadios.forEach(radio => {
-        radio.addEventListener("change", function(event) {
-
-            phraseSelectionMode = event.target.value === "phrase";
-
-            // モード切り替え時にフレーズ選択をすべて解除
-            clearPhraseSelection();
-
-            console.log(
-                "現在の編集モード:",
-                phraseSelectionMode ? "フレーズ選択" : "通常編集"
-            );
-        });
-    });
-
-    // フレーズの開始音と終了音
-    let phraseStartNote = null;
-    let phraseEndNote = null;
-    let phraseStartHead = null;
-    // 確定済みフレーズの開始音・終了音
-    let confirmedPhraseHeads = [];
-
-    // 確定したフレーズの範囲
-    let selectedPhraseRange = null;
-
-    // フレーズ選択状態と表示を解除する
-    function clearPhraseSelection() {
-
-        // 選択解除ボタン
-        const clearPhraseButton = parentElement.querySelector(
+    const clearPhraseButton =
+        parentElement.querySelector(
             "#clear-phrase-selection"
         );
 
-        if (clearPhraseButton) {
-            clearPhraseButton.addEventListener("click", function() {
-                clearPhraseSelection();
-            });
-        }
-
-        scoreElement.querySelectorAll(".phrase-selected-head").forEach(head => {
-            head.style.fill = "";
-
-            head.querySelectorAll("path").forEach(path => {
-                path.style.fill = "#000000";
-            });
-
-            head.classList.remove("phrase-selected-head");
-        });
-
-        scoreElement.querySelectorAll(".phrase-highlight").forEach(rect => {
-            rect.remove();
-        });
-
-        phraseStartNote = null;
-        phraseEndNote = null;
-        phraseStartHead = null;
-        selectedPhraseRange = null;
-
-        console.log("フレーズ選択を解除しました");
-    }
-
-    // ==========================================
-    // フレーズ選択範囲の背景表示
-    // ==========================================
-    function highlightPhraseRange(startHead, endHead) {
-
-        const svg = startHead.closest("svg");
-
-        if (!svg || svg !== endHead.closest("svg")) {
-            console.warn("異なるSVG間の選択は未対応です");
-            return;
-        }
-
-        // 以前の背景を削除
-        svg.querySelectorAll(".phrase-highlight").forEach(
-            element => element.remove()
-        );
-
-        const startRect = startHead.getBoundingClientRect();
-        const endRect = endHead.getBoundingClientRect();
-
-        // 開始音と終了音の画面上の位置を確認
-        console.log("=== フレーズ選択の段情報 ===");
-
-        console.log("開始音:", {
-            x: startRect.x,
-            y: startRect.y,
-            width: startRect.width,
-            height: startRect.height
-        });
-
-        console.log("終了音:", {
-            x: endRect.x,
-            y: endRect.y,
-            width: endRect.width,
-            height: endRect.height
-        });
-
-        // 楽譜内の五線を取得
-        // 五線に関連するSVG要素を調査
-
-
-        console.log("=== 五線SVG構造の調査 ===");
-
-        const staffCandidates = Array.from(
-            svg.querySelectorAll(
-                '[class*="stave"], [class*="staff"]'
-            )
-        );
-
-        console.log("五線候補数:", staffCandidates.length);
-
-        // 五線の位置を調査
-        const staffLines = Array.from(
-            svg.querySelectorAll(".staffline")
-        );
-
-        console.log("=== 五線の位置情報 ===");
-
-        staffLines.forEach((staff, index) => {
-            const rect = staff.getBoundingClientRect();
-
-            console.log(
-                `五線 ${index}: ` +
-                `x=${rect.x.toFixed(1)}, ` +
-                `y=${rect.y.toFixed(1)}, ` +
-                `width=${rect.width.toFixed(1)}, ` +
-                `height=${rect.height.toFixed(1)}`
-            );
-        });
-
-        // 開始音と終了音の位置
-        console.log(
-            "開始音のY座標:",
-            startRect.y.toFixed(1)
-        );
-
-        console.log(
-            "終了音のY座標:",
-            endRect.y.toFixed(1)
-        );
-
-        const svgPoint = svg.createSVGPoint();
-        const matrix = svg.getScreenCTM();
-
-        if (!matrix) return;
-
-        const inverseMatrix = matrix.inverse();
-
-        function toSvg(x, y) {
-            svgPoint.x = x;
-            svgPoint.y = y;
-            return svgPoint.matrixTransform(inverseMatrix);
-        }
-
-        // 五線を上から順番に取得
-        const staves = Array.from(
-            svg.querySelectorAll(".staffline")
-        ).map(element => ({
-            element,
-            rect: element.getBoundingClientRect()
-        })).sort((a, b) => a.rect.top - b.rect.top);
-
-        // 音符の中心Y座標
-        const startY = startRect.top + startRect.height / 2;
-        const endY = endRect.top + endRect.height / 2;
-
-        // 音符に最も近い五線を取得
-        function findStaffIndex(y) {
-            let closestIndex = -1;
-            let minDistance = Infinity;
-
-            staves.forEach((staff, index) => {
-                const rect = staff.rect;
-
-                const distance = Math.max(
-                    rect.top - y,
-                    0,
-                    y - rect.bottom
-                );
-
-                if (distance < minDistance) {
-                    minDistance = distance;
-                    closestIndex = index;
-                }
-            });
-
-            return closestIndex;
-        }
-
-        const startStaffIndex = findStaffIndex(startY);
-        const endStaffIndex = findStaffIndex(endY);
-
-        console.log("開始音の段:", startStaffIndex + 1);
-        console.log("終了音の段:", endStaffIndex + 1);
-
-        // 段ごとに背景の長方形を描画する
-        function drawHighlight(left, right, top, bottom) {
-            const p1 = toSvg(left, top);
-            const p2 = toSvg(right, bottom);
-
-            const rect = document.createElementNS(
-                "http://www.w3.org/2000/svg",
-                "rect"
-            );
-
-            rect.setAttribute("x", Math.min(p1.x, p2.x));
-            rect.setAttribute("y", Math.min(p1.y, p2.y));
-            rect.setAttribute("width", Math.abs(p2.x - p1.x));
-            rect.setAttribute("height", Math.abs(p2.y - p1.y));
-            rect.setAttribute("rx", "6");
-            rect.setAttribute("fill", "#B8DDF5");
-            rect.setAttribute("fill-opacity", "0.3");
-            rect.setAttribute("pointer-events", "none");
-            rect.classList.add("phrase-highlight");
-
-            svg.insertBefore(rect, svg.firstChild);
-        }
-
-        // 段の上と下に余白を設ける
-        const verticalPadding = 8;
-        const horizontalPadding = 8;
-
-        if (startStaffIndex < 0 || endStaffIndex < 0 ||
-            startStaffIndex > endStaffIndex) {
-            console.warn("フレーズの段を正しく取得できませんでした");
-            return;
-        }
-
-        for (let i = startStaffIndex; i <= endStaffIndex; i++) {
-            const staffRect = staves[i].rect;
-
-            let left = staffRect.left;
-            let right = staffRect.right;
-
-            // 開始段は開始音から右端まで
-            if (i === startStaffIndex) {
-                left = startRect.left - horizontalPadding;
-            }
-
-            // 終了段は左端から終了音まで
-            if (i === endStaffIndex) {
-                right = endRect.right + horizontalPadding;
-            }
-
-            // 五線の高さに合わせる
-            const top = staffRect.top - verticalPadding;
-            const bottom = staffRect.bottom + verticalPadding;
-
-            drawHighlight(left, right, top, bottom);
-        }
-    }
-    
-    // 現在選択している音符
+    // 通常編集の状態
     let selectedSourceNote = null;
-    // 現在青色で表示している符頭
     let selectedNotehead = null;
-    // 選択した音符の識別情報
     let selectedNoteInfo = null;
-
     let selectedChordInfo = null;
 
-    // 指番号の修正履歴
+    // フレーズ選択の状態
+    let phraseSelectionMode = false;
+    let phraseStartNote = null;
+    let phraseStartHead = null;
+    let selectedPhraseRange = null;
+
+    // 指番号の修正情報
     const editedNotes = [];
 
-    // 楽譜上の符頭をクリックしたときの処理
-    scoreElement.addEventListener("click", function(event) {
 
-        // クリックされた符頭を取得
+    // フレーズ選択の解除
+
+    function clearPhraseSelection() {
+        clearPhraseHighlights(scoreElement);
+
+        phraseStartNote = null;
+        phraseStartHead = null;
+        selectedPhraseRange = null;
+    }
+
+
+    // フレーズの開始音・終了音の選択
+
+    function selectPhrase(noteInfo, notehead) {
+        const clickedNote = { ...noteInfo };
+
+        // 開始音の選択
+        if (phraseStartNote === null) {
+            clearPhraseSelection();
+
+            phraseStartNote = clickedNote;
+            phraseStartHead = notehead;
+
+            selectPhraseHead(notehead);
+
+            return;
+        }
+
+        // 同一パート・同一声部であることを確認
+        const sameVoice =
+            phraseStartNote.partId === clickedNote.partId &&
+            phraseStartNote.voiceId === clickedNote.voiceId;
+
+        // 終了音が開始音より後にあることを確認
+        const validOrder =
+            clickedNote.offset > phraseStartNote.offset;
+
+        if (!sameVoice || !validOrder) {
+            console.warn(
+                "選択できない範囲です。開始音から選び直してください。"
+            );
+
+            clearPhraseSelection();
+
+            return;
+        }
+
+        // フレーズ範囲の背景と終了音を表示
+        if (phraseStartHead) {
+            highlightPhraseRange(
+                phraseStartHead,
+                notehead
+            );
+        }
+
+        selectPhraseHead(notehead);
+
+        selectedPhraseRange = {
+            start: { ...phraseStartNote },
+            end: { ...clickedNote }
+        };
+
+        // 次のフレーズを選択できるようにする
+        phraseStartNote = null;
+        phraseStartHead = null;
+    }
+
+
+    // 通常編集時の音符情報の表示
+
+    function showSelectedNote(noteInfo, notehead) {
+        measureNumber.textContent = noteInfo.measureNumber;
+        notePitch.textContent = noteInfo.midi;
+
+        fingerSelect.disabled = false;
+        fingerSelect.value = noteInfo.fingering ?? "";
+
+        if (
+            selectedNotehead &&
+            selectedNotehead !== notehead
+        ) {
+            setHeadColor(selectedNotehead);
+        }
+
+        setHeadColor(notehead, SELECTED_COLOR);
+
+        selectedNotehead = notehead;
+    }
+
+
+    // 楽譜上の音符をクリックしたときの処理
+
+    function handleNoteClick(event) {
         const notehead = event.target.closest(".vf-notehead");
 
-        if (!notehead) {
-            return;
-        }
+        if (!notehead) return;
 
-        console.log("符頭がクリックされました:", notehead);
-
-        // VexFlowの音符を取得
         const staveNote = notehead.closest(".vf-stavenote");
 
-        if (!staveNote) {
-            console.log("VexFlowの音符が見つかりません");
+        if (!staveNote) return;
+
+        const vexflowId = staveNote.id.replace(/^vf-/, "");
+
+        const entry = findVoiceEntry(osmd, vexflowId);
+
+        if (!entry) {
+            console.warn("対応する音符が見つかりません");
             return;
         }
 
-        // SVGのIDから接頭辞「vf-」を除去
-        const vexflowId = staveNote.id.replace(/^vf-/, "");
-
-        console.log("VexFlowの音符ID:", vexflowId);
-
-        // OSMD内部の音符データを検索
-        for (const measureRow of osmd.GraphicSheet.measureList) {
-            for (const measure of measureRow) {
-                if (!measure) continue;
-
-                for (const staffEntry of measure.staffEntries) {
-                    for (const voiceEntry of staffEntry.graphicalVoiceEntries) {
-
-                        const vfNote = voiceEntry.mVexFlowStaveNote;
-
-                        // VexFlowのIDが一致する音符を探す
-                        if (vfNote?.attrs?.id === vexflowId) {
-
-                            // 重音に含まれる音符と符頭の対応関係を調査
-                            console.log("=== 重音の調査 ===");
-
-                            console.log(
-                                "重音に含まれる音符数:",
-                                voiceEntry.notes.length
-                            );
-
-                            voiceEntry.notes.forEach((note, index) => {
-                                console.log(
-                                    `音符[${index}] MIDI:`,
-                                    note.sourceNote?.halfTone + 12
-                                );
-                            });
-
-                            console.log(
-                                "クリックした符頭:",
-                                notehead.outerHTML
-                            );
-
-                            console.log(
-                                "符頭の親要素:",
-                                notehead.parentElement?.outerHTML.slice(0, 500)
-                            );
-
-                            // 同じ重音に含まれる符頭をすべて取得
-                            const noteheads = Array.from(
-                                staveNote.querySelectorAll(".vf-notehead")
-                            );
-
-                            // 画面上の縦位置を取得して上から順番に並べる
-                            const sortedNoteheads = noteheads
-                                .map(head => ({
-                                    element: head,
-                                    y: head.getBoundingClientRect().top +
-                                       head.getBoundingClientRect().height / 2
-                                }))
-                                .sort((a, b) => a.y - b.y);
-
-                            // クリックした符頭が上から何番目か取得
-                            const clickedIndex = sortedNoteheads.findIndex(
-                                item => item.element === notehead
-                            );
-
-                            // OSMD内部の音符を音高の高い順に並べる
-                            const sortedNotes = [...voiceEntry.notes].sort(
-                                (a, b) =>
-                                    b.sourceNote.halfTone - a.sourceNote.halfTone
-                            );
-
-                            // 符頭と音符の数が一致するか確認
-                            if (
-                                clickedIndex < 0 ||
-                                sortedNoteheads.length !== sortedNotes.length
-                            ) {
-                                console.warn("符頭と音符の対応付けに失敗しました");
-                                return;
-                            }
-
-                            // クリックした符頭に対応する音符を取得
-                            const graphicalNote = sortedNotes[clickedIndex];
-
-                            if (!graphicalNote) {
-                                return;
-                            }
-
-                            console.log(
-                                "クリックした符頭のMIDI:",
-                                graphicalNote.sourceNote.halfTone + 12
-                            );
-
-                            const sourceNote = graphicalNote.sourceNote;
-
-                            // 重音の指番号を高音から低音の順番で取得
-                            const fingeringText =
-                                voiceEntry.notes
-                                    .map(note => note.sourceNote?.Fingering?.value)
-                                    .find(value => value !== undefined && value !== null);
-
-                            const fingeringValues = String(fingeringText ?? "")
-                                .split(/\r?\n/)
-                                .map(value => value.trim());
-
-                            // クリックした音符は高音から低音に並べた配列の何番目か
-                            const fingerIndex = sortedNotes.indexOf(graphicalNote);
-
-                            // 対応する変更前の指番号
-                            const originalFinger =
-                                fingeringValues.length === sortedNotes.length &&
-                                fingerIndex >= 0 &&
-                                /^[0-4]$/.test(fingeringValues[fingerIndex])
-                                    ? Number(fingeringValues[fingerIndex])
-                                    : null;
-
-                            console.log(
-                                "個別取得した指番号:",
-                                sourceNote.halfTone + 12,
-                                originalFinger
-                            );
-
-                            selectedChordInfo = {
-                                notes: sortedNotes,
-                                fingers: [...fingeringValues],
-                                selectedIndex: fingerIndex
-                            };
-
-                            // ==========================================
-                            // 変更前の指番号データを調査
-                            // ==========================================
-
-                            console.log("=== 指番号データの調査 ===");
-
-                            console.log(
-                                "sourceNote.Fingering:",
-                                sourceNote.Fingering
-                            );
-
-                            console.log(
-                                "sourceNote.Fingering.value:",
-                                sourceNote.Fingering?.value
-                            );
-
-                            console.log(
-                                "sourceNote全体:",
-                                sourceNote
-                            );
-
-                            // ==========================================
-                            // 重音に含まれる各音符の指番号を調査
-                            // ==========================================
-
-                            console.log("=== 各音符の指番号調査 ===");
-
-                            voiceEntry.notes.forEach((note, index) => {
-                                console.log(
-                                    `音符[${index}]`,
-                                    "MIDI:", note.sourceNote?.halfTone + 12,
-                                    "Fingering:", note.sourceNote?.Fingering,
-                                    "Fingering.value:",
-                                    JSON.stringify(note.sourceNote?.Fingering?.value)
-                                );
-                            });
-
-                            // ==========================================
-                            // 重音の指番号と音高の並び順を調査
-                            // ==========================================
-
-                            console.log("=== 重音の指番号対応調査 ===");
-
-                            console.log(
-                                "元の音符順:",
-                                voiceEntry.notes.map(
-                                    note => note.sourceNote.halfTone + 12
-                                )
-                            );
-
-                            console.log(
-                                "高音から低音:",
-                                sortedNotes.map(
-                                    note => note.sourceNote.halfTone + 12
-                                )
-                            );
-
-                            console.log(
-                                "指番号の配列:",
-                                String(
-                                    voiceEntry.notes[0].sourceNote.Fingering?.value ?? ""
-                                ).split(/\r?\n/)
-                            );
-
-                            // 現在選択している音符を記録
-                            selectedSourceNote = sourceNote;
-
-                            // 音符の開始位置を取得（music21の四分音符単位）
-                            const measureStart = sourceNote.voiceEntry
-                                ?.parentSourceStaffEntry
-                                ?.verticalContainerParent
-                                ?.parentMeasure
-                                ?.absoluteTimestamp
-                                ?.realValue;
-
-                            const noteStart =
-                                sourceNote.voiceEntry?.Timestamp?.realValue;
-
-                            const absoluteOffset =
-                                (measureStart + noteStart) * 4;
-
-                            // 選択した音符の識別情報を記録
-                            selectedNoteInfo = {
-                                partId: sourceNote.voiceEntry?.ParentVoice?.parent?.idString,
-                                voiceId: sourceNote.voiceEntry?.ParentVoice?.voiceId,
-                                measureNumber: measure.measureNumber,
-                                offset: absoluteOffset,
-                                midi: sourceNote.halfTone + 12,
-                                fingering: originalFinger
-                            };
-
-                            console.log(
-                            "選択した音符の識別情報:",
-                            JSON.stringify(selectedNoteInfo, null, 2)
-                        );
-
-                        // ==========================================
-                        // フレーズ選択モード
-                        // ==========================================
-
-                        if (phraseSelectionMode) {
-
-                            const clickedNote = { ...selectedNoteInfo };
-
-                            if (phraseStartNote === null) {
-
-                                // 1回目：開始音
-
-                                // 以前のフレーズ選択による青色を解除
-                                scoreElement.querySelectorAll(".phrase-selected-head").forEach(head => {
-
-                                    head.style.fill = "";
-
-                                    head.querySelectorAll("path").forEach(path => {
-                                        path.style.fill = "#000000";
-                                    });
-
-                                    head.classList.remove("phrase-selected-head");
-                                });
-
-                                confirmedPhraseHeads = [];
-                                // 以前のフレーズ選択背景を削除
-                                scoreElement.querySelectorAll(".phrase-highlight").forEach(rect => {
-                                    rect.remove();
-                                });
-
-                                // 以前の確定範囲を解除
-                                selectedPhraseRange = null;
-
-
-                                // 新しい開始音を保存
-                                phraseStartNote = clickedNote;
-                                phraseEndNote = null;
-                                phraseStartHead = notehead;
-
-                                // 開始音を青色にする
-                                notehead.classList.add("phrase-selected-head");
-
-                                notehead.style.fill = "blue";
-                                notehead.querySelectorAll("path").forEach(path => {
-                                    path.style.fill = "blue";
-                                });
-
-                                console.log("フレーズ開始音:", phraseStartNote);
-
-                            } else {
-
-                                // 2回目：終了音
-
-                                // 同じパート・声部か確認
-                                const sameVoice =
-                                    phraseStartNote.partId === clickedNote.partId &&
-                                    phraseStartNote.voiceId === clickedNote.voiceId;
-
-                                // 開始音より後にあるか確認
-                                const validOrder =
-                                    clickedNote.offset > phraseStartNote.offset;
-
-                                if (!sameVoice || !validOrder) {
-
-                                    console.warn(
-                                        "選択できない範囲です。開始音から選び直してください。"
-                                    );
-
-                                    // 開始音の青色を元に戻す
-                                    if (phraseStartHead) {
-                                        phraseStartHead.style.fill = "";
-
-                                        phraseStartHead.querySelectorAll("path").forEach(path => {
-                                            path.style.fill = "";
-                                        });
-                                    }
-
-                                    // 選択状態をリセット
-                                    phraseStartNote = null;
-                                    phraseEndNote = null;
-                                    phraseStartHead = null;
-
-                                    return;
-                                }
-
-                                phraseEndNote = clickedNote;
-
-                                // 確定した開始音・終了音を記録
-                                confirmedPhraseHeads.push(phraseStartHead);
-                                // 開始音から終了音までの背景を表示
-                                if (phraseStartHead) {
-                                    highlightPhraseRange(phraseStartHead, notehead);
-                                }
-
-                                // 終了音も青色にする
-                                notehead.classList.add("phrase-selected-head");
-
-                                notehead.style.fill = "blue";
-                                notehead.querySelectorAll("path").forEach(path => {
-                                    path.style.fill = "blue";
-                                });
-                                
-
-                                console.log("フレーズ終了音:", phraseEndNote);
-
-                                console.log("選択したフレーズ:", {
-                                    start: phraseStartNote,
-                                    end: phraseEndNote
-                                });
-
-                                // 選択したフレーズの範囲を保存
-                                selectedPhraseRange = {
-                                    start: { ...phraseStartNote },
-                                    end: { ...phraseEndNote }
-                                };
-
-                                console.log("確定したフレーズ範囲:", selectedPhraseRange);
-
-                                // 次のフレーズを選択できるようにリセット
-                                phraseStartNote = null;
-                                phraseEndNote = null;
-                            }
-
-                            return;
-                        }
-
-                            // 音符情報をConsoleに表示
-                            console.log(
-                                "小節番号:",
-                                measure.measureNumber
-                            );
-
-                            console.log(
-                                "音高（MIDI）:",
-                                sourceNote.halfTone + 12
-                            );
-
-                            console.log(
-                                "指番号:",
-                                sourceNote.Fingering?.value ?? "なし"
-                            );
-
-                            // 選択した音符の情報を画面に表示
-                            parentElement.querySelector("#measure-number").textContent =
-                                measure.measureNumber;
-
-                            parentElement.querySelector("#note-pitch").textContent =
-                                sourceNote.halfTone + 12;
-
-                            // 指番号の選択欄を有効にする
-                            const fingerSelect =
-                                parentElement.querySelector("#finger-select");
-
-                            fingerSelect.disabled = false;
-                            fingerSelect.value = originalFinger ?? "";
-
-                            // 前に選択した符頭の色を元に戻す
-                            if (
-                                selectedNotehead &&
-                                selectedNotehead !== notehead
-                            ) {
-                                selectedNotehead.style.fill = "";
-
-                                selectedNotehead.querySelectorAll("path").forEach(
-                                    path => {
-                                        path.style.fill = "";
-                                    }
-                                );
-                            }
-
-                            // 新しく選択した符頭を青色にする
-                            notehead.style.fill = "blue";
-
-                            notehead.querySelectorAll("path").forEach(path => {
-                                path.style.fill = "blue";
-                            });
-
-                            // 現在選択している符頭を記録
-                            selectedNotehead = notehead;
-
-                            return;
-                        }
-                    }
-                }
-            }
+        const { measure, voiceEntry } = entry;
+
+        const clicked = getClickedNote(
+            notehead,
+            staveNote,
+            voiceEntry
+        );
+
+        if (!clicked) return;
+
+        const {
+            sourceNote,
+            notes,
+            index
+        } = clicked;
+
+        const fingers = getFingeringValues(voiceEntry);
+
+        const originalFinger = getOriginalFinger(
+            fingers,
+            notes,
+            index
+        );
+
+        const noteInfo = getNoteInfo(
+            sourceNote,
+            measure,
+            originalFinger
+        );
+
+        // フレーズ選択モード
+        if (phraseSelectionMode) {
+            selectPhrase(noteInfo, notehead);
+            return;
         }
 
-        console.log("対応する音符が見つかりませんでした");
-    });
+        // 通常編集モード
+        selectedSourceNote = sourceNote;
+        selectedNoteInfo = noteInfo;
 
-    // 指番号の変更処理
-    const fingerSelect = parentElement.querySelector("#finger-select");
+        selectedChordInfo = {
+            notes,
+            fingers: [...fingers],
+            index
+        };
 
-    fingerSelect.addEventListener("change", function(event) {
+        showSelectedNote(noteInfo, notehead);
+    }
 
-        // 音符が選択されていない場合
-        if (!selectedSourceNote) {
+
+    // 指番号の変更
+
+    function handleFingerChange(event) {
+        if (!selectedSourceNote || !selectedNoteInfo) {
             return;
         }
 
         const newFinger = event.target.value;
 
-        if (newFinger === "") {
+        if (!/^[0-4]$/.test(newFinger)) {
             return;
         }
 
-        // 単音の場合のみ、指番号データがなければ作成する
-        if (
-            (!selectedChordInfo || selectedChordInfo.notes.length === 1) &&
-            !selectedSourceNote.Fingering
-        ) {
-            selectedSourceNote.Fingering = {
-                value: newFinger
-            };
-
-            console.log("新しい指番号データを作成しました");
-        }
-
-        // 選択時に取得した変更前の指番号を使用
-        const beforeFinger = selectedNoteInfo.fingering;
-
-        console.log("変更前:", beforeFinger);
-
-        // 指番号を変更
-        if (
-            selectedChordInfo &&
-            selectedChordInfo.notes.length > 1 &&
-            selectedChordInfo.fingers.length === selectedChordInfo.notes.length
-        ) {
-            // 重音の場合：選択した音符の指番号だけを変更
-            selectedChordInfo.fingers[selectedChordInfo.selectedIndex] =
-                newFinger;
-
-            const updatedFingering =
-                selectedChordInfo.fingers.join("\n");
-
-            // 指番号が格納されている元の音符を探す
-            const ownerNote = selectedChordInfo.notes.find(
-                note => note.sourceNote?.Fingering
-            );
-
-            if (ownerNote) {
-                ownerNote.sourceNote.Fingering.value =
-                    updatedFingering;
-            }
-
-            console.log(
-                "更新後の重音指番号:",
-                updatedFingering
-            );
-
-        } else {
-            // 単音の場合
-            selectedSourceNote.Fingering.value = newFinger;
-        }
-
-        // 修正した音符の情報を作成
-        const editedNote = {
-            ...selectedNoteInfo,
-            before_fingering:
-                beforeFinger === null || beforeFinger === undefined
-                    ? null
-                    : Number(beforeFinger),
-            fingering: Number(newFinger)
-        };
-
-        // 同じ音符がすでに修正されているか確認
-        const existingIndex = editedNotes.findIndex(note =>
-            note.partId === editedNote.partId &&
-            note.voiceId === editedNote.voiceId &&
-            note.measureNumber === editedNote.measureNumber &&
-            note.offset === editedNote.offset &&
-            note.midi === editedNote.midi
+        const updated = updateFingering(
+            selectedSourceNote,
+            selectedChordInfo,
+            newFinger
         );
 
-        // 同じ音符なら上書き、なければ追加
-        if (existingIndex >= 0) {
-            editedNotes[existingIndex] = editedNote;
-        } else {
-            editedNotes.push(editedNote);
+        if (updated === false) {
+            return;
         }
 
-        console.log(
-            "保存された修正情報:",
-            JSON.stringify(editedNotes, null, 2)
+        saveEditedNote(
+            editedNotes,
+            selectedNoteInfo,
+            newFinger
         );
 
-        // 修正情報をStreamlitのPython側へ送信
-        setStateValue("edited_notes", [...editedNotes]);
-
-        console.log("修正情報をPython側へ送信しました");
-
-        console.log(
-            "変更後:",
-            selectedSourceNote.Fingering?.value ??
-                "重音の共有指番号を更新"
+        // 修正情報をPython側へ送信
+        setStateValue(
+            "edited_notes",
+            [...editedNotes]
         );
 
-        // 楽譜を再描画
         osmd.render();
+    }
 
-        console.log("指番号を変更して楽譜を再描画しました");
+
+    // イベントの登録
+
+    editModeRadios.forEach(radio => {
+        radio.addEventListener("change", event => {
+            phraseSelectionMode =
+                event.target.value === "phrase";
+
+            clearPhraseSelection();
+        });
     });
 
-    console.log("Streamlit内で楽譜の表示が完了しました");
+    clearPhraseButton?.addEventListener(
+        "click",
+        clearPhraseSelection
+    );
+
+    scoreElement.addEventListener(
+        "click",
+        handleNoteClick
+    );
+
+    fingerSelect.addEventListener(
+        "change",
+        handleFingerChange
+    );
 }
