@@ -25,6 +25,11 @@ from io_utils.file_dialog import (
 
 from io_utils.score_preview import create_score_preview
 
+from services.edit_service import (
+    merge_edits,
+    build_edit_history,
+)
+
 from ui.session import (
     init_session,
     update_input_file,
@@ -1075,36 +1080,11 @@ if "result_musicxml" in st.session_state:
 
                         try:
                             # 過去の修正を利用するか選択
-                            if keep_previous:
-                                merged_notes = [
-                                    note.copy()
-                                    for note in st.session_state["fixed_notes"]
-                                ]
-                            else:
-                                merged_notes = []
-
-                            # 今回の修正を追加・上書き
-                            for new_note in edited_notes:
-
-                                existing_index = next(
-                                    (
-                                        i
-                                        for i, note in enumerate(merged_notes)
-                                        if (
-                                            note["partId"] == new_note["partId"]
-                                            and note["voiceId"] == new_note["voiceId"]
-                                            and note["measureNumber"] == new_note["measureNumber"]
-                                            and note["offset"] == new_note["offset"]
-                                            and note["midi"] == new_note["midi"]
-                                        )
-                                    ),
-                                    None
-                                )
-
-                                if existing_index is not None:
-                                    merged_notes[existing_index] = new_note.copy()
-                                else:
-                                    merged_notes.append(new_note.copy())
+                            merged_notes = merge_edits(
+                                st.session_state["fixed_notes"],
+                                edited_notes,
+                                keep_previous,
+                            )
 
                             # 統合した修正情報をDP用固定条件に変換
                             fixed = build_fixed_fingers_by_event(
@@ -1125,24 +1105,9 @@ if "result_musicxml" in st.session_state:
                             st.session_state["fixed_notes"] = merged_notes    
 
                             # 今回の修正を履歴に追加
-                            from datetime import datetime
-                            from zoneinfo import ZoneInfo
-
-                            for note in edited_notes:
-                                history_item = {
-                                    "partId": note["partId"],
-                                    "voiceId": note["voiceId"],
-                                    "measureNumber": note["measureNumber"],
-                                    "offset": note["offset"],
-                                    "midi": note["midi"],
-                                    "before_fingering": note.get("before_fingering"),
-                                    "after_fingering": note["fingering"],
-                                    "timestamp": datetime.now(
-                                        ZoneInfo("Asia/Tokyo")
-                                    ).isoformat(timespec="seconds"),
-                                }
-
-                                st.session_state["edit_history"].append(history_item)
+                            st.session_state["edit_history"].extend(
+                                build_edit_history(edited_notes)
+                            )
 
                             save_updated_score(
                                 updated_musicxml,
