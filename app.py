@@ -4,6 +4,7 @@
 import streamlit as st
 
 from ui.session import init_session
+from ui.styles import apply_styles
 from ui.settings import show_settings
 from ui.results import show_proposal
 from ui.preview import show_preview
@@ -22,42 +23,8 @@ st.set_page_config(
 # セッション状態の初期化
 init_session()
 
-
-# primaryボタンの配色設定
-st.markdown(
-    """
-    <style>
-    /* 通常のprimaryボタン */
-    div[data-testid="stButton"] button[kind="primary"] {
-        background-color: #ff4b4b !important;
-        border-color: #ff4b4b !important;
-        color: white !important;
-    }
-
-    /* 通常のprimaryボタンのホバー時 */
-    div[data-testid="stButton"] button[kind="primary"]:hover {
-        background-color: #e84343 !important;
-        border-color: #e84343 !important;
-        color: white !important;
-    }
-
-    /* ダウンロードボタン */
-    div[data-testid="stDownloadButton"] button[kind="primary"] {
-        background-color: #ff4b4b !important;
-        border-color: #ff4b4b !important;
-        color: white !important;
-    }
-
-    /* ダウンロードボタンのホバー時 */
-    div[data-testid="stDownloadButton"] button[kind="primary"]:hover {
-        background-color: #e84343 !important;
-        border-color: #e84343 !important;
-        color: white !important;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+# 画面全体へのスタイル適用
+apply_styles()
 
 
 # タイトルの表示
