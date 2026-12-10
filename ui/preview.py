@@ -1,7 +1,6 @@
 
 # 楽譜プレビュー・ページ送りの画面表示
 
-import base64
 import hashlib
 import time
 from pathlib import Path
@@ -83,7 +82,7 @@ def get_current_page(file_id, page_count):
     # 現在の表示ページの取得
     page = state.get("preview_page", 0)
 
-    # ページ番号が有効範囲内になるように調整
+    # ページ番号の範囲調整
     page = max(0, min(page, page_count - 1))
 
     # 調整後のページ番号の保存
@@ -110,11 +109,8 @@ def show_navigation(page, page_count):
     # 現在のページ番号の中央表示
     with page_col:
         st.markdown(
-            f"""
-            <div style="text-align: center;">
-                {page + 1} / {page_count}
-            </div>
-            """,
+            f'<div style="text-align: center;">'
+            f'{page + 1} / {page_count}</div>',
             unsafe_allow_html=True,
         )
 
@@ -141,18 +137,10 @@ def show_navigation(page, page_count):
 # 楽譜画像の表示
 def show_score_image(image):
 
-    # JPEG画像のBase64形式への変換
-    encoded = base64.b64encode(image).decode("utf-8")
-
-    # 表示領域の幅に合わせた楽譜画像の表示
-    st.markdown(
-        f"""
-        <img
-            src="data:image/jpeg;base64,{encoded}"
-            style="width: 100%;"
-        >
-        """,
-        unsafe_allow_html=True,
+    # 表示領域の幅に合わせた画像表示
+    st.image(
+        image,
+        width="stretch",
     )
 
 
