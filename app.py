@@ -25,6 +25,14 @@ from io_utils.file_dialog import (
 
 from io_utils.score_preview import create_score_preview
 
+from ui.session import (
+    init_session,
+    update_input_file,
+    clear_results,
+    save_results,
+    save_updated_score,
+)
+
 
 
 
@@ -46,6 +54,8 @@ st.set_page_config(
     page_icon="🎻",
     layout="wide"
 )
+
+init_session()
 
 
 # ==========================================
@@ -290,64 +300,7 @@ with left_column:
                 "選択しました。"
             )
 
-            input_file_data = (
-                uploaded_file.getvalue()
-            )
-
-            input_file_id = hashlib.sha256(
-                input_file_data
-            ).hexdigest()
-
-
-            # 別の楽譜を選択した場合
-            if (
-                st.session_state.get(
-                    "input_file_id"
-                )
-                != input_file_id
-            ):
-
-                st.session_state[
-                    "input_file_id"
-                ] = input_file_id
-
-                result_keys = [
-                    "result_musicxml",
-                    "result_download_name",
-                    "result_pdf",
-                    "result_pdf_download_name",
-                    "result_event_count",
-                    "result_path_count",
-                    "result_load_seconds",
-                    "result_estimate_seconds",
-                    "result_output_seconds",
-                    "result_total_seconds",
-                    "result_level",
-                ]
-
-                for key in result_keys:
-                    st.session_state.pop(
-                        key,
-                        None
-                    )
-
-                # 別の楽譜を選択した場合、固定条件を初期化
-                st.session_state["fixed_notes"] = []
-                st.session_state["edit_history"] = []
-
-                # 推定前の表示へ戻す
-                st.session_state[
-                    "preview_mode"
-                ] = "推定前"
-
-                st.session_state[
-                    "preview_page"
-                ] = 0
-
-                st.session_state.pop(
-                    "preview_file_id",
-                    None
-                )
+            update_input_file(uploaded_file)
 
 
     # ------------------------------------------
@@ -578,57 +531,11 @@ with left_column:
                     selected_positions=selected_positions,
                 )
 
-                # 推定結果を保持する
-                st.session_state["result_musicxml"] = (
-                    result["musicxml"]
+                save_results(
+                    result,
+                    output_file_name,
+                    skill_profile["skill_level"],
                 )
-
-                st.session_state["result_download_name"] = (
-                    f"{output_file_name.strip()}.musicxml"
-                )
-
-                st.session_state["result_pdf"] = (
-                    result["pdf"]
-                )
-
-                st.session_state["result_pdf_download_name"] = (
-                    f"{output_file_name.strip()}.pdf"
-                )
-
-                # イベント数・推定結果数
-                st.session_state["result_event_count"] = (
-                    result["event_count"]
-                )
-
-                st.session_state["result_path_count"] = (
-                    result["path_count"]
-                )
-
-                # 処理時間
-                st.session_state["result_load_seconds"] = (
-                    result["load_seconds"]
-                )
-
-                st.session_state["result_estimate_seconds"] = (
-                    result["estimate_seconds"]
-                )
-
-                st.session_state["result_output_seconds"] = (
-                    result["output_seconds"]
-                )
-
-                st.session_state["result_total_seconds"] = (
-                    result["total_seconds"]
-                )
-
-                # 演奏者の技術レベル
-                st.session_state["result_level"] = (
-                    skill_profile["skill_level"]
-                )
-
-                # 推定後のプレビューへ切り替える
-                st.session_state["preview_mode"] = "推定後"
-                st.session_state["preview_page"] = 0
 
         except Exception as error:
 
@@ -776,46 +683,7 @@ with left_column:
         # ----------------------------------
 
         if retry_button:
-
-            result_keys = [
-                "result_musicxml",
-                "result_download_name",
-                "result_pdf",
-                "result_pdf_download_name",
-                "result_event_count",
-                "result_path_count",
-                "result_load_seconds",
-                "result_estimate_seconds",
-                "result_output_seconds",
-                "result_total_seconds",
-                "result_level",
-            ]
-
-            for key in result_keys:
-                st.session_state.pop(
-                    key,
-                    None
-                )
-
-            # やり直す場合、過去の固定条件を初期化
-            st.session_state["fixed_notes"] = []
-
-            st.session_state["preview_mode"] = "推定前"
-            st.session_state["preview_page"] = 0
-
-            st.session_state[
-                "preview_mode"
-            ] = "推定前"
-
-            st.session_state[
-                "preview_page"
-            ] = 0
-
-            st.session_state.pop(
-                "preview_file_id",
-                None
-            )
-
+            clear_results()
             st.rerun()
 
 
@@ -1106,12 +974,7 @@ with right_column:
 # 過去の修正指番号を保持
 # ==========================================
 
-if "fixed_notes" not in st.session_state:
-    st.session_state["fixed_notes"] = []
 
-# 指番号の修正履歴を保持
-if "edit_history" not in st.session_state:
-    st.session_state["edit_history"] = []
 
 if "result_musicxml" in st.session_state:
 
@@ -1281,18 +1144,10 @@ if "result_musicxml" in st.session_state:
 
                                 st.session_state["edit_history"].append(history_item)
 
-                            # 再提案結果を保存
-                            st.session_state[
-                                "result_musicxml"
-                            ] = updated_musicxml
-
-                            # 再提案後のPDFも保存
-                            st.session_state[
-                            "result_pdf"
-                            ] = updated_pdf
-
-                            # プレビューのページを先頭に戻す
-                            st.session_state["preview_page"] = 0
+                            save_updated_score(
+                                updated_musicxml,
+                                updated_pdf,
+                            )
 
                             # 画面を更新
                             st.rerun()
@@ -1384,9 +1239,10 @@ if fixed_notes:
                     selected_positions=selected_positions
                 )
 
-            st.session_state["result_musicxml"] = updated_musicxml
-            st.session_state["result_pdf"] = updated_pdf
-            st.session_state["preview_page"] = 0
+            save_updated_score(
+                updated_musicxml,
+                updated_pdf,
+            )
 
             # 修正履歴は変更しない
             st.rerun()
@@ -1421,9 +1277,10 @@ if (
                     selected_positions=selected_positions
                 )
 
-            st.session_state["result_musicxml"] = updated_musicxml
-            st.session_state["result_pdf"] = updated_pdf
-            st.session_state["preview_page"] = 0
+            save_updated_score(
+                updated_musicxml,
+                updated_pdf,
+            )
 
             # 修正履歴は保持する
             st.rerun()
