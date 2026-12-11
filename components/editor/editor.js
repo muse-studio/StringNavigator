@@ -440,6 +440,17 @@ export default async function(component) {
         return;
     }
 
+    // 閲覧専用モード
+    const readOnly = data?.readOnly === true;
+
+    for (const selector of ["#edit-mode-container", "#note-info"]) {
+        const element = parentElement.querySelector(selector);
+
+        if (element) {
+            element.hidden = readOnly;
+        }
+    }
+
     await loadOSMD();
 
     const scoreElement = parentElement.querySelector("#score");
@@ -453,13 +464,42 @@ export default async function(component) {
         new window.opensheetmusicdisplay.OpenSheetMusicDisplay(
             scoreElement,
             {
-                autoResize: true,
-                backend: "svg"
+                autoResize: !readOnly,
+                backend: "svg",
+                ...(readOnly ? { pageFormat: "A4_P" } : {})
             }
         );
 
+    if (readOnly) {
+        scoreElement.style.width = "1000px";
+        scoreElement.style.maxWidth = "none";
+    }
+
     await osmd.load(xml);
     osmd.render();
+
+    if (readOnly) {
+        scoreElement.style.width = "100%";
+        scoreElement.style.maxWidth = "100%";
+
+        for (const svg of scoreElement.querySelectorAll("svg")) {
+            const width = svg.width.baseVal.value;
+            const height = svg.height.baseVal.value;
+
+            if (!svg.hasAttribute("viewBox") && width > 0 && height > 0) {
+                svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+            }
+
+            svg.style.width = "100%";
+            svg.style.maxWidth = "100%";
+            svg.style.height = "auto";
+        }
+    }
+
+    // 閲覧時は編集処理を省略
+    if (readOnly) {
+        return;
+    }
 
     // HTML要素
     const fingerSelect =

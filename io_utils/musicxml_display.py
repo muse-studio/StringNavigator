@@ -70,7 +70,4 @@ def load_musicxml_text(file_data, file_name):
         )
 
     # XML文字列への変換
-    return ElementTree.tostring(
-        root,
-        encoding="unicode",
-    )
+    return file_data.decode("utf-8-sig")
