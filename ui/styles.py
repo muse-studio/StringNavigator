@@ -24,6 +24,36 @@ div[data-testid="stDownloadButton"] button[kind="primary"]:hover {
     color: white !important;
 }
 
+
+/* Sidebar toggle buttons */
+[data-testid="stSidebarCollapseButton"],
+[data-testid="stSidebarCollapsedControl"],
+[data-testid="collapsedControl"] {
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+}
+
+[data-testid="stSidebarCollapseButton"] button,
+[data-testid="stSidebarCollapsedControl"] button,
+[data-testid="collapsedControl"] button {
+    visibility: visible !important;
+    opacity: 1 !important;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+
+/* Always show sidebar header */
+[data-testid="stSidebarHeader"],
+[data-testid="stSidebarHeader"] button,
+[data-testid="stSidebarHeader"] button svg {
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+}
+
 </style>
 """
 
