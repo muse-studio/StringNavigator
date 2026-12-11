@@ -8,7 +8,6 @@ from ui.styles import apply_styles
 from ui.settings import show_settings
 from ui.results import show_proposal
 from ui.preview import show_preview
-from ui.editor import show_editor
 from ui.fixed_notes import show_fixed_notes
 from ui.history import show_history
 from ui.workspace import (
@@ -19,6 +18,7 @@ from ui.workspace import (
 
 # ページの基本設定
 st.set_page_config(
+    initial_sidebar_state="collapsed",
     page_title="StringNavigator",
     page_icon="🎻",
     layout="wide",
@@ -71,7 +71,6 @@ with right_column:
 
 
 # 運指付き楽譜の編集・再提案
-show_editor(settings)
 
 # 固定指番号管理画面の表示
 show_fixed_notes(settings)
