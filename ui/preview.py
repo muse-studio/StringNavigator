@@ -41,6 +41,36 @@ def select_preview(uploaded_file):
     )
 
 
+# 未確定の修正情報の保存
+def save_pending_edits(component_key):
+
+    # 最新の修正情報の取得
+    component_state = st.session_state.get(component_key)
+
+    if component_state is None:
+        return
+
+    if isinstance(component_state, dict):
+        edited_notes = component_state.get("edited_notes")
+    else:
+        edited_notes = getattr(
+            component_state,
+            "edited_notes",
+            None,
+        )
+
+    if edited_notes is None:
+        return
+
+    # 再描画前に修正情報を保存
+    st.session_state["pending_edits"] = merge_edits(
+        st.session_state["pending_edits"],
+        edited_notes,
+        keep_previous=True,
+    )
+
+
+
 # OSMDによる楽譜表示
 def show_score(file_data, file_name, read_only=True):
 
@@ -58,7 +88,17 @@ def show_score(file_data, file_name, read_only=True):
 
     revision = st.session_state["edit_revision"]
 
-    editor_result = score_editor(
+
+    component_key = f"score_preview_{file_id}_{mode_id}_{revision}"
+
+    callbacks = {}
+
+    if not read_only:
+        callbacks["on_edited_notes_change"] = (
+            lambda: save_pending_edits(component_key)
+        )
+
+    score_editor(
         data={
             "musicxml": musicxml,
             "readOnly": read_only,
@@ -69,27 +109,8 @@ def show_score(file_data, file_name, read_only=True):
                 else []
             ),
         },
-        key=f"score_preview_{file_id}_{mode_id}_{revision}",
-    )
-
-    # 編集時の修正情報を取得
-    if read_only or editor_result is None:
-        return
-
-    edited_notes = getattr(
-        editor_result,
-        "edited_notes",
-        None,
-    )
-
-    if edited_notes is None:
-        return
-
-    # 未確定の修正情報を一時保存
-    st.session_state["pending_edits"] = merge_edits(
-        st.session_state["pending_edits"],
-        edited_notes,
-        keep_previous=True,
+        key=component_key,
+        **callbacks,
     )
 
 

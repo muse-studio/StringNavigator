@@ -447,6 +447,17 @@ export default async function(component) {
         setStateValue
     } = component;
 
+    // 古いイベントリスナーの解除
+    parentElement.editorEventController?.abort();
+
+    const eventController = new AbortController();
+    parentElement.editorEventController = eventController;
+
+    const eventOptions = {
+        signal: eventController.signal
+    };
+
+
     const xml = data?.musicxml;
 
     if (!xml) {
@@ -728,6 +739,110 @@ export default async function(component) {
 
     // 通常編集時の音符情報の表示
 
+    // 指番号入力ポップアップ
+    parentElement.querySelector("#finger-popup")?.remove();
+
+    const fingerPopup = document.createElement("div");
+
+    fingerPopup.id = "finger-popup";
+    fingerPopup.hidden = true;
+
+    for (let finger = 0; finger <= 4; finger++) {
+        const button = document.createElement("button");
+
+        button.type = "button";
+        button.textContent = String(finger);
+        button.dataset.finger = String(finger);
+
+        button.addEventListener("click", event => {
+            event.stopPropagation();
+            applyFinger(String(finger));
+        }, eventOptions);
+
+        fingerPopup.appendChild(button);
+    }
+
+    scoreElement.appendChild(fingerPopup);
+
+    // 入力ポップアップの表示
+    function showFingerPopup(notehead, currentFinger) {
+        if (phraseSelectionMode) return;
+
+        if (!fingerPopup.isConnected) {
+            scoreElement.appendChild(fingerPopup);
+        }
+
+        fingerPopup.hidden = false;
+
+        fingerPopup.querySelectorAll("button").forEach(button => {
+            button.classList.toggle(
+                "is-current",
+                currentFinger !== null &&
+                button.dataset.finger === String(currentFinger)
+            );
+        });
+
+        const noteRect = notehead.getBoundingClientRect();
+        const scoreRect = scoreElement.getBoundingClientRect();
+
+        const popupWidth = fingerPopup.offsetWidth;
+        const popupHeight = fingerPopup.offsetHeight;
+
+        const centerX =
+            noteRect.left - scoreRect.left +
+            scoreElement.scrollLeft +
+            noteRect.width / 2;
+
+        const maxLeft = Math.max(
+            4,
+            scoreElement.clientWidth - popupWidth - 4
+        );
+
+        const left = Math.max(
+            4,
+            Math.min(centerX - popupWidth / 2, maxLeft)
+        );
+
+        let top =
+            noteRect.top - scoreRect.top +
+            scoreElement.scrollTop -
+            popupHeight - 10;
+
+        if (
+            top < 0 ||
+            noteRect.top - popupHeight - 10 < 0
+        ) {
+            top =
+                noteRect.bottom - scoreRect.top +
+                scoreElement.scrollTop + 10;
+        }
+
+        fingerPopup.style.left = `${left}px`;
+        fingerPopup.style.top = `${top}px`;
+
+        scoreElement.focus({ preventScroll: true });
+    }
+
+    // 通常編集の選択解除
+    function clearNoteSelection() {
+        fingerPopup.hidden = true;
+
+        if (selectedNotehead) {
+            setHeadColor(selectedNotehead);
+        }
+
+        selectedSourceNote = null;
+        selectedNotehead = null;
+        selectedNoteInfo = null;
+        selectedChordInfo = null;
+
+        fingerSelect.disabled = true;
+        fingerSelect.value = "";
+
+        measureNumber.textContent = "-";
+        notePitch.textContent = "-";
+    }
+
     function showSelectedNote(noteInfo, notehead) {
         measureNumber.textContent = noteInfo.measureNumber;
         notePitch.textContent = noteInfo.midi;
@@ -745,6 +860,11 @@ export default async function(component) {
         setHeadColor(notehead, SELECTED_COLOR);
 
         selectedNotehead = notehead;
+
+        showFingerPopup(
+            notehead,
+            noteInfo.fingering
+        );
     }
 
 
@@ -753,7 +873,14 @@ export default async function(component) {
     function handleNoteClick(event) {
         const notehead = event.target.closest(".vf-notehead");
 
-        if (!notehead) return;
+        if (fingerPopup.contains(event.target)) {
+            return;
+        }
+
+        if (!notehead) {
+            clearNoteSelection();
+            return;
+        }
 
         const staveNote = notehead.closest(".vf-stavenote");
 
@@ -820,12 +947,10 @@ export default async function(component) {
 
     // 指番号の変更
 
-    function handleFingerChange(event) {
+    function applyFinger(newFinger) {
         if (!selectedSourceNote || !selectedNoteInfo) {
             return;
         }
-
-        const newFinger = event.target.value;
 
         if (!/^[0-4]$/.test(newFinger)) {
             return;
@@ -848,12 +973,20 @@ export default async function(component) {
         );
 
         // 修正情報をPython側へ送信
-        setStateValue(
-            "edited_notes",
-            [...editedNotes]
-        );
+        clearNoteSelection();
+        clearPhraseSelection();
 
         renderScore();
+
+        if (!fingerPopup.isConnected) {
+            scoreElement.appendChild(fingerPopup);
+        }
+
+
+        setStateValue(
+            "edited_notes",
+            editedNotes.map(note => ({ ...note }))
+        );
     }
 
 
@@ -864,22 +997,51 @@ export default async function(component) {
             phraseSelectionMode =
                 event.target.value === "phrase";
 
+            clearNoteSelection();
             clearPhraseSelection();
-        });
+        }, eventOptions);
     });
 
     clearPhraseButton?.addEventListener(
         "click",
-        clearPhraseSelection
+        clearPhraseSelection,
+        eventOptions
     );
 
     scoreElement.addEventListener(
         "click",
-        handleNoteClick
+        handleNoteClick,
+        eventOptions
     );
 
     fingerSelect.addEventListener(
         "change",
-        handleFingerChange
+        event => applyFinger(event.target.value),
+        eventOptions
     );
+
+    scoreElement.tabIndex = 0;
+
+    scoreElement.addEventListener("keydown", event => {
+        if (phraseSelectionMode || !selectedNoteInfo) {
+            return;
+        }
+
+        if (event.key === "Escape") {
+            event.preventDefault();
+            clearNoteSelection();
+            return;
+        }
+
+        if (/^[0-4]$/.test(event.key)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+
+            if (event.repeat) {
+                return;
+            }
+
+            applyFinger(event.key);
+        }
+    }, eventOptions);
 }

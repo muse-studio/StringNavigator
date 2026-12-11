@@ -19,6 +19,59 @@
             max-width: 100%;
             height: auto;
         }
+
+        #score {
+            position: relative;
+        }
+
+        #finger-popup {
+            position: absolute;
+            z-index: 100;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            padding: 7px;
+            background: #ffffff;
+            border: 1px solid #b8c5d1;
+            border-radius: 10px;
+            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
+            max-width: 100%;
+            box-sizing: border-box;
+        }
+
+        #finger-popup[hidden] {
+            display: none !important;
+        }
+
+        #finger-popup button {
+            flex: 1;
+            width: 44px;
+            height: 44px;
+            padding: 0;
+            border: 1px solid #b8c5d1;
+            border-radius: 6px;
+            background: #ffffff;
+            color: #333333;
+            font-size: 20px;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+
+        #finger-popup button:hover,
+        #finger-popup button.is-current {
+            background: #dceafa;
+            border-color: #3478c2;
+            color: #245a94;
+        }
+
+        #note-info {
+            display: none !important;
+        }
+
+        #score .vf-notehead {
+            cursor: pointer;
+        }
+
     </style>
 </head>
 
