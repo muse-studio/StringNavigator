@@ -33,6 +33,9 @@ def select_pc_file():
 
             if path is not None:
                 st.session_state["pc_selected_musicxml_path"] = str(path)
+                st.session_state.pop("dev_restored_source_path", None)
+                st.session_state.pop("active_workspace_id", None)
+                st.session_state.pop("workspace_save_name", None)
 
         except Exception as error:
             st.error("PCのファイル選択画面を開けませんでした。")
@@ -101,8 +104,24 @@ def select_score():
         uploaded_file = st.file_uploader(
             "MusicXMLファイルを選択してください",
             type=None,
-            key="ipad_musicxml_uploader",
+            key=(
+                "ipad_musicxml_uploader_"
+                + str(st.session_state.get("uploader_revision", 0))
+            ),
         )
+
+        # 保存した楽譜の復元
+        if uploaded_file is not None:
+            st.session_state.pop(
+                "dev_restored_source_path", None
+            )
+        else:
+            restored_path = st.session_state.get(
+                "dev_restored_source_path"
+            )
+
+            if restored_path and Path(restored_path).exists():
+                uploaded_file = LocalSelectedFile(restored_path)
 
     if uploaded_file is None:
         return device, None
@@ -254,6 +273,7 @@ def set_advanced():
         split = st.checkbox(
             "長い音符で処理を区切る",
             value=True,
+            key="advanced_split",
             help=(
                 "長い音符の後で運指計算を区切ることで、"
                 "前後のフレーズを分けて処理します。"
@@ -269,6 +289,7 @@ def set_advanced():
             max_value=10.0,
             value=1.0,
             step=0.1,
+            key="advanced_threshold",
         )
 
 

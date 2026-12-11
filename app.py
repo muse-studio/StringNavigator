@@ -11,6 +11,10 @@ from ui.preview import show_preview
 from ui.editor import show_editor
 from ui.fixed_notes import show_fixed_notes
 from ui.history import show_history
+from ui.workspace import (
+    auto_restore_workspace,
+    show_workspace,
+)
 
 
 # ページの基本設定
@@ -22,6 +26,9 @@ st.set_page_config(
 
 # セッション状態の初期化
 init_session()
+
+# 作業状態を自動復元
+auto_restore_workspace()
 
 # 画面全体へのスタイル適用
 apply_styles()
@@ -60,7 +67,7 @@ with left_column:
 with right_column:
 
     # 楽譜プレビューの表示
-    show_preview(settings["uploaded_file"])
+    show_preview(settings)
 
 
 # 運指付き楽譜の編集・再提案
@@ -71,3 +78,7 @@ show_fixed_notes(settings)
 
 # 修正履歴管理画面の表示
 show_history()
+
+
+# 楽譜ライブラリ
+show_workspace(settings)

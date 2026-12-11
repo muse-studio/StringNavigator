@@ -278,67 +278,76 @@ function drawHighlight(svg, toSvg, left, right, top, bottom) {
 
 
 function highlightPhraseRange(startHead, endHead) {
-    const svg = startHead.closest("svg");
+    const startSvg = startHead.closest("svg");
+    const endSvg = endHead.closest("svg");
+    const scoreElement = startHead.closest("#score");
 
-    if (!svg || svg !== endHead.closest("svg")) {
-        console.warn("異なるSVG間の選択は未対応です");
+    if (!startSvg || !endSvg || !scoreElement) {
         return;
     }
 
-    svg.querySelectorAll(".phrase-highlight").forEach(
+    const pages = Array.from(
+        scoreElement.querySelectorAll("svg")
+    );
+
+    const startPage = pages.indexOf(startSvg);
+    const endPage = pages.indexOf(endSvg);
+
+    if (startPage < 0 || endPage < startPage) {
+        return;
+    }
+
+    scoreElement.querySelectorAll(".phrase-highlight").forEach(
         rect => rect.remove()
     );
 
     const startRect = startHead.getBoundingClientRect();
     const endRect = endHead.getBoundingClientRect();
 
-    const staves = getStaffRects(svg);
-    const toSvg = createSvgConverter(svg);
+    // ページごとに選択範囲を描画
+    for (let p = startPage; p <= endPage; p++) {
+        const svg = pages[p];
+        const staves = getStaffRects(svg);
+        const toSvg = createSvgConverter(svg);
 
-    if (!toSvg) return;
+        if (!toSvg || staves.length === 0) {
+            continue;
+        }
 
-    const startIndex = findStaffIndex(
-        staves,
-        getCenterY(startHead)
-    );
+        const startIndex = p === startPage
+            ? findStaffIndex(staves, getCenterY(startHead))
+            : 0;
 
-    const endIndex = findStaffIndex(
-        staves,
-        getCenterY(endHead)
-    );
+        const endIndex = p === endPage
+            ? findStaffIndex(staves, getCenterY(endHead))
+            : staves.length - 1;
 
-    if (
-        startIndex < 0 ||
-        endIndex < 0 ||
-        startIndex > endIndex
-    ) {
-        console.warn("フレーズの段を取得できませんでした");
-        return;
-    }
+        if (startIndex < 0 || endIndex < startIndex) {
+            continue;
+        }
 
-    // 選択範囲を段ごとに描画する
-    for (let i = startIndex; i <= endIndex; i++) {
-        const staff = staves[i];
+        for (let i = startIndex; i <= endIndex; i++) {
+            const staff = staves[i];
 
-        const left = i === startIndex
-            ? startRect.left - PHRASE_PADDING
-            : staff.left;
+            const left =
+                p === startPage && i === startIndex
+                    ? startRect.left - PHRASE_PADDING
+                    : staff.left;
 
-        const right = i === endIndex
-            ? endRect.right + PHRASE_PADDING
-            : staff.right;
+            const right =
+                p === endPage && i === endIndex
+                    ? endRect.right + PHRASE_PADDING
+                    : staff.right;
 
-        const top = staff.top - PHRASE_PADDING;
-        const bottom = staff.bottom + PHRASE_PADDING;
-
-        drawHighlight(
-            svg,
-            toSvg,
-            left,
-            right,
-            top,
-            bottom
-        );
+            drawHighlight(
+                svg,
+                toSvg,
+                left,
+                right,
+                staff.top - PHRASE_PADDING,
+                staff.bottom + PHRASE_PADDING
+            );
+        }
     }
 }
 
@@ -418,6 +427,10 @@ function saveEditedNote(editedNotes, noteInfo, newFinger) {
     );
 
     if (index >= 0) {
+        // 最初の修正前指番号を保持
+        editedNote.before_fingering =
+            editedNotes[index].before_fingering;
+
         editedNotes[index] = editedNote;
     } else {
         editedNotes.push(editedNote);
@@ -443,6 +456,9 @@ export default async function(component) {
     // 閲覧専用モード
     const readOnly = data?.readOnly === true;
 
+    // カラム幅に合わせた縮小表示
+    const fitToWidth = data?.fitToWidth ?? readOnly;
+
     for (const selector of ["#edit-mode-container", "#note-info"]) {
         const element = parentElement.querySelector(selector);
 
@@ -464,37 +480,140 @@ export default async function(component) {
         new window.opensheetmusicdisplay.OpenSheetMusicDisplay(
             scoreElement,
             {
-                autoResize: !readOnly,
+                autoResize: !fitToWidth,
                 backend: "svg",
-                ...(readOnly ? { pageFormat: "A4_P" } : {})
+                ...(fitToWidth ? { pageFormat: "A4_P" } : {})
             }
         );
 
-    if (readOnly) {
+    // 楽譜の描画と表示幅の調整
+    function renderScore() {
+        if (fitToWidth) {
+            scoreElement.style.width = "1000px";
+            scoreElement.style.maxWidth = "none";
+        }
+
+        scoreElement.querySelectorAll(".score-page-label").forEach(
+            label => label.remove()
+        );
+
+        osmd.render();
+
+        if (fitToWidth) {
+            scoreElement.style.width = "100%";
+            scoreElement.style.maxWidth = "100%";
+
+            const pages = Array.from(
+                scoreElement.querySelectorAll("svg")
+            );
+
+            for (const [index, svg] of pages.entries()) {
+                const width = svg.width.baseVal.value;
+                const height = svg.height.baseVal.value;
+
+                if (!svg.hasAttribute("viewBox") && width > 0 && height > 0) {
+                    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+                }
+
+                svg.style.width = "100%";
+                svg.style.maxWidth = "100%";
+                svg.style.height = "auto";
+                svg.style.display = "block";
+                svg.style.boxSizing = "border-box";
+                svg.style.border = "1px solid #d1d5db";
+                svg.style.marginBottom = "24px";
+
+                // ページ番号の表示
+                const label = document.createElement("div");
+
+                label.className = "score-page-label";
+                label.textContent =
+                    `${index + 1} / ${pages.length} ページ`;
+
+                label.style.textAlign = "center";
+                label.style.fontSize = "12px";
+                label.style.opacity = "0.7";
+                label.style.margin = "8px 0";
+
+                svg.parentNode.insertBefore(label, svg);
+            }
+        }
+    }
+
+    if (fitToWidth) {
         scoreElement.style.width = "1000px";
         scoreElement.style.maxWidth = "none";
     }
 
     await osmd.load(xml);
-    osmd.render();
+    renderScore();
 
-    if (readOnly) {
-        scoreElement.style.width = "100%";
-        scoreElement.style.maxWidth = "100%";
+    // 保存済みの修正情報
+    const pendingEdits = Array.isArray(data?.pendingEdits)
+        ? data.pendingEdits
+        : [];
 
-        for (const svg of scoreElement.querySelectorAll("svg")) {
-            const width = svg.width.baseVal.value;
-            const height = svg.height.baseVal.value;
-
-            if (!svg.hasAttribute("viewBox") && width > 0 && height > 0) {
-                svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-            }
-
-            svg.style.width = "100%";
-            svg.style.maxWidth = "100%";
-            svg.style.height = "auto";
+    // 修正済みの指番号を復元
+    function restorePendingEdits() {
+        if (pendingEdits.length === 0) {
+            return;
         }
+
+        for (const row of osmd.GraphicSheet.measureList) {
+            for (const measure of row) {
+                if (!measure) continue;
+
+                for (const staffEntry of measure.staffEntries) {
+                    for (const voiceEntry of staffEntry.graphicalVoiceEntries) {
+
+                        const notes = [...voiceEntry.notes].sort(
+                            (a, b) =>
+                                b.sourceNote.halfTone -
+                                a.sourceNote.halfTone
+                        );
+
+                        for (let index = 0; index < notes.length; index++) {
+                            const sourceNote = notes[index].sourceNote;
+
+                            const fingers = getFingeringValues(voiceEntry);
+
+                            const originalFinger = getOriginalFinger(
+                                fingers,
+                                notes,
+                                index
+                            );
+
+                            const noteInfo = getNoteInfo(
+                                sourceNote,
+                                measure,
+                                originalFinger
+                            );
+
+                            const edit = pendingEdits.find(
+                                item => isSameNote(item, noteInfo)
+                            );
+
+                            if (!edit) continue;
+
+                            updateFingering(
+                                sourceNote,
+                                {
+                                    notes,
+                                    fingers: [...fingers],
+                                    index
+                                },
+                                String(edit.fingering)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        renderScore();
     }
+
+    restorePendingEdits();
 
     // 閲覧時は編集処理を省略
     if (readOnly) {
@@ -534,7 +653,9 @@ export default async function(component) {
     let selectedPhraseRange = null;
 
     // 指番号の修正情報
-    const editedNotes = [];
+    const editedNotes = pendingEdits.map(
+        note => ({ ...note })
+    );
 
 
     // フレーズ選択の解除
@@ -732,7 +853,7 @@ export default async function(component) {
             [...editedNotes]
         );
 
-        osmd.render();
+        renderScore();
     }
 
 
